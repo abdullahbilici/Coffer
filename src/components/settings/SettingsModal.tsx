@@ -126,6 +126,8 @@ export function SettingsModal(props: Props) {
               <IntegrationsSection
                 mcpAccess={settings.mcpAccess}
                 onChange={(mcpAccess) => setSettings({ ...settings, mcpAccess })}
+                mcpCreate={settings.mcpCreate}
+                onCreateChange={(mcpCreate) => setSettings({ ...settings, mcpCreate })}
                 session={session}
                 run={run}
                 onCopy={props.onCopy}

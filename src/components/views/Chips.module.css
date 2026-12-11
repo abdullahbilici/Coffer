@@ -38,6 +38,21 @@
   transition: background var(--duration-base) var(--ease-out);
 }
 
+/* An empty secret to fill in: the masked secret's quiet shape, outlined. */
+.empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-left: -3px;
+  padding: 0 6px 0 4px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-tertiary);
+  line-height: 1.45;
+  vertical-align: baseline;
+}
+
 /* Every copy target shares one look: accent tint on hover, solid accent while pressed. */
 .copy {
   display: grid;

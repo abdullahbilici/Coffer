@@ -9,13 +9,19 @@ import styles from "./Settings.module.css";
 type Props = {
   mcpAccess: boolean;
   onChange: (mcpAccess: boolean) => void;
+  mcpCreate: boolean;
+  onCreateChange: (mcpCreate: boolean) => void;
   session: Session;
   run: Run;
   onCopy: Copy;
 };
 
-/** The MCP switch and, while it's on, the command that registers Coffer with Claude Code. */
-export function IntegrationsSection({ mcpAccess, onChange, session, run, onCopy }: Props) {
+/**
+ * The MCP switches (access, and creating notes into the Inbox) and, while access is on, the
+ * command that registers Coffer with Claude Code.
+ */
+export function IntegrationsSection(props: Props) {
+  const { mcpAccess, onChange, mcpCreate, onCreateChange, session, run, onCopy } = props;
   const [command, setCommand] = useState<string | null>(null);
 
   useEffect(() => {
@@ -28,6 +34,12 @@ export function IntegrationsSection({ mcpAccess, onChange, session, run, onCopy 
       onChange(on);
     });
 
+  const setCreate = (on: boolean) =>
+    run(async () => {
+      await session.withUnlock(() => api.setMcpCreate(on));
+      onCreateChange(on);
+    });
+
   return (
     <>
       <SettingRow label="Allow MCP access">
@@ -38,6 +50,16 @@ export function IntegrationsSection({ mcpAccess, onChange, session, run, onCopy 
           onChange={(on) => void setAccess(on)}
         />
       </SettingRow>
+      {mcpAccess && (
+        <SettingRow label="Allow MCP to create notes">
+          <Switch
+            label="Allow MCP to create notes"
+            labelHidden
+            checked={mcpCreate}
+            onChange={(on) => void setCreate(on)}
+          />
+        </SettingRow>
+      )}
       {mcpAccess && command && (
         <div className={styles.form}>
           <div className={styles.field}>

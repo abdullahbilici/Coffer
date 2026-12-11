@@ -45,6 +45,9 @@ export type VaultActions = {
   deleteTodo: (id: number) => void;
 
   selectPayments: () => void;
+  selectInbox: () => void;
+  /** Resolves once the tree has reloaded without them. */
+  acceptInbox: (entries: PinRef[]) => Promise<void>;
   editPayment: (id: number | null, projectId: number | null) => void;
   /** Rejects on failure (after a toast) so the editor keeps the draft. */
   savePayment: (input: SavePaymentInput) => Promise<void>;

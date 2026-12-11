@@ -1,0 +1,4 @@
+/* Rows sit in Collapse wrappers, so EntryList's `.row + .row` divider doesn't reach them. */
+.rows > * + * > * {
+  border-top: 1px solid var(--color-border);
+}

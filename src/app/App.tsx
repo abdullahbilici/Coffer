@@ -10,6 +10,7 @@ import { ContainerView } from "../components/views/ContainerView";
 import { EmptyView } from "../components/views/EmptyView";
 import { ItemEditor, emptyDraft } from "../components/views/ItemEditor";
 import { ItemListView } from "../components/views/ItemListView";
+import { InboxView } from "../components/views/InboxView";
 import { ItemView } from "../components/views/ItemView";
 import { LockScreen } from "../components/views/LockScreen";
 import { PaymentEditor } from "../components/views/PaymentEditor";
@@ -288,6 +289,8 @@ export function App() {
         );
       case "payments":
         return <PaymentsView tree={tree} actions={actions} />;
+      case "inbox":
+        return <InboxView tree={tree} actions={actions} />;
       case "assistant":
         if (!assistantOn) return <EmptyView />;
         return (

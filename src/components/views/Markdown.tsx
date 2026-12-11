@@ -2,8 +2,9 @@ import { createContext, useContext, useEffect, useRef, type ReactNode } from "re
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { COPY_TAG, SECRET_TAG, remarkMarkup } from "../../lib/remarkMarkup";
+import { COPY_TAG, EMPTY_TAG, SECRET_TAG, remarkMarkup } from "../../lib/remarkMarkup";
 import { CopyChip } from "./CopyChip";
+import { EmptySecretChip } from "./EmptySecretChip";
 import { SecretChip } from "./SecretChip";
 import { cx } from "../../lib/cx";
 import styles from "./Markdown.module.css";
@@ -85,7 +86,16 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   );
 }
 
-const components = { a: Link, [COPY_TAG]: Copyable, [SECRET_TAG]: Secret } as Components;
+function Empty() {
+  return <EmptySecretChip className={styles.chip} />;
+}
+
+const components = {
+  a: Link,
+  [COPY_TAG]: Copyable,
+  [SECRET_TAG]: Secret,
+  [EMPTY_TAG]: Empty,
+} as Components;
 const remarkPlugins = [remarkGfm, remarkMarkup];
 
 /** Renders GitHub-flavoured markdown with Coffer chips. Raw HTML is not rendered. */

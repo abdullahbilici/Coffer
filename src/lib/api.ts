@@ -56,6 +56,8 @@ export type Settings = {
   assistant: AssistantSettings;
   /** `coffer --mcp` may answer an MCP client. */
   mcpAccess: boolean;
+  /** While MCP access is on, it may also create projects, folders and notes (into the Inbox). */
+  mcpCreate: boolean;
   /** Opens quick capture from any app, e.g. `Alt+Shift+Space` (see `lib/shortcut.ts`). */
   captureShortcut: string | null;
 };
@@ -236,6 +238,8 @@ export type Tree = {
   items: ItemSummary[];
   /** Pinned projects, folders and items in the user's order. */
   pins: PinRef[];
+  /** What `coffer --mcp` created and the owner hasn't accepted or moved yet. */
+  inbox: PinRef[];
   todos: Todo[];
   payments: Payment[];
 };
@@ -327,6 +331,9 @@ export const api = {
     invoke<void>("apply_masked_import", { dir, token }),
   /** The `coffer://` link waiting to be opened, once. */
   takeLink: () => invoke<string | null>("take_link"),
+  /** Takes entries out of the Inbox; they stay where they are. */
+  acceptInbox: (entries: PinRef[]) => invoke<void>("accept_inbox", { entries }),
+  setMcpCreate: (on: boolean) => invoke<void>("set_mcp_create", { on }),
   setAssistantEnabled: (on: boolean) => invoke<Settings>("set_assistant_enabled", { on }),
   /** Loads the model in the background if it isn't loaded yet; resolves at once. */
   warmUpAssistant: () => invoke<void>("warm_up_assistant"),

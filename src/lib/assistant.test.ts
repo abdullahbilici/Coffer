@@ -19,6 +19,7 @@ const tree: Tree = {
     },
   ],
   pins: [],
+  inbox: [],
   todos: [],
   payments: [],
 };

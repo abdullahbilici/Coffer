@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import {
   ChevronsDownUp,
+  Inbox,
   ListTodo,
   Plus,
   Search,
@@ -98,6 +99,15 @@ export function Sidebar(props: Props) {
       </div>
 
       <nav className={styles.places} aria-label="Places">
+        {tree.inbox.length > 0 && (
+          <PlaceRow
+            icon={Inbox}
+            label="Inbox"
+            selected={selection?.kind === "inbox"}
+            count={tree.inbox.length}
+            onClick={actions.selectInbox}
+          />
+        )}
         <PlaceRow
           icon={ListTodo}
           label="Todos"

@@ -193,6 +193,8 @@ export function useVaultActions({
       deleteTodo: (id) => run(() => deleteWithExit(agendaKey.todo(id), () => api.deleteTodo(id))),
 
       selectPayments: () => select({ kind: "payments" }),
+      selectInbox: () => select({ kind: "inbox" }),
+      acceptInbox: (entries) => mutate(() => api.acceptInbox(entries)),
       selectAssistant: () => select({ kind: "assistant" }),
       editPayment: (id, projectId) =>
         guarded(() => select({ kind: "paymentEditor", id, projectId })),

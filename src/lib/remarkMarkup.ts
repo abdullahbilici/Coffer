@@ -3,7 +3,8 @@ import { asMarker } from "./markup";
 /**
  * Remark plugin for Coffer's markdown flavour, used by notes and project overviews:
  * - Inline code is the markup span: a `` `!0!` `` secret marker becomes `<coffer-secret index>`,
- *   any other inline code becomes `<coffer-copy>`. `Markdown` maps both to chips.
+ *   an empty secret `` `!!` `` (to fill in) `<coffer-empty>`, any other inline code
+ *   `<coffer-copy>`. `Markdown` maps them to chips.
  * - Newlines inside paragraphs are line breaks, and runs of spaces are kept.
  */
 
@@ -17,6 +18,7 @@ type Node = {
 
 export const COPY_TAG = "coffer-copy";
 export const SECRET_TAG = "coffer-secret";
+export const EMPTY_TAG = "coffer-empty";
 
 // Every newline is a line break (GitHub-comment style), so notes written line by line keep
 // their shape instead of collapsing into one paragraph.
@@ -40,10 +42,9 @@ function transform(node: Node) {
       return [child];
     }
     const index = asMarker(child.value ?? "");
-    child.data =
-      index === null
-        ? { hName: COPY_TAG }
-        : { hName: SECRET_TAG, hProperties: { index }, hChildren: [] };
+    if (child.value === "!!") child.data = { hName: EMPTY_TAG, hChildren: [] };
+    else if (index === null) child.data = { hName: COPY_TAG };
+    else child.data = { hName: SECRET_TAG, hProperties: { index }, hChildren: [] };
     return [child];
   });
 }
