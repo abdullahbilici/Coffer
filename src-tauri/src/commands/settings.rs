@@ -67,6 +67,10 @@ pub fn set_mcp_access(state: State<AppState>, on: bool) -> AppResult<()> {
 
 #[tauri::command]
 pub fn set_mcp_create(state: State<AppState>, on: bool) -> AppResult<()> {
+    store_mcp_create(state.inner(), on)
+}
+
+fn store_mcp_create(state: &AppState, on: bool) -> AppResult<()> {
     let conn = state.db();
     state.session().require_unlocked()?;
     settings::set_mcp_create(&conn, on)
@@ -77,4 +81,38 @@ pub fn set_mcp_create(state: State<AppState>, on: bool) -> AppResult<()> {
 pub fn mcp_command(state: State<AppState>) -> AppResult<String> {
     state.session().require_entered()?;
     Ok(mcp::register_command(&std::env::current_exe()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::db::open_in_memory;
+
+    #[test]
+    fn the_create_switch_is_stored_only_while_unlocked() {
+        let state = AppState::new(open_in_memory());
+        assert!(store_mcp_create(&state, true).is_err());
+        assert!(!settings::load(&state.db()).unwrap().mcp_create);
+
+        state
+            .session()
+            .open_window(Zeroizing::new(vec![0; 32]), Some(Duration::from_secs(60)));
+        store_mcp_create(&state, true).unwrap();
+        let stored: String = state
+            .db()
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'mcp_create'",
+                [],
+                |row| row.get("value"),
+            )
+            .unwrap();
+        assert_eq!(stored, "1");
+        assert!(settings::load(&state.db()).unwrap().mcp_create);
+        store_mcp_create(&state, false).unwrap();
+        assert!(!settings::load(&state.db()).unwrap().mcp_create);
+    }
 }
