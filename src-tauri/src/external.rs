@@ -1,4 +1,4 @@
-//! Changes another process makes to the vault file, e.g. `coffer --mcp` creating notes. SQLite's
+//! Changes another process makes to the vault file, e.g. `coffer --mcp` editing notes. SQLite's
 //! `data_version` moves whenever another connection commits, so the app checks it when its main
 //! window gains focus and every couple of seconds while that window can be seen, and tells
 //! every window to reload when it moved.
@@ -12,7 +12,9 @@ use std::{
 use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{capture::MAIN_LABEL, db, error::AppResult, state::AppState};
+use crate::{
+    capture::MAIN_LABEL, commands::sealing, db, error::AppResult, state::AppState, time::now_millis,
+};
 
 /// Tells every window to reload the tree. Mirrored by `useVault`.
 pub const VAULT_CHANGED: &str = "vault-changed";
@@ -33,11 +35,18 @@ fn moved(conn: &Connection, seen: &AtomicI64) -> AppResult<bool> {
     Ok(before != UNSEEN && before != version)
 }
 
-/// Checks for outside changes and, if there were any, has every window reload.
+/// Checks for outside changes and, if there were any, has every window reload. They count as
+/// changes for the next backup, and while the vault is unlocked, a text an undo brought back in
+/// the old secret storage is converted at once.
 pub fn check(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
     let moved = moved(&state.db(), &SEEN).unwrap_or(false);
     if moved {
+        state.session().mark_changed();
+        let key = state.session().active_key();
+        if let Ok(key) = key {
+            let _ = sealing::upgrade(&state.db(), &key, now_millis());
+        }
         let _ = app.emit(VAULT_CHANGED, ());
     }
     moved
