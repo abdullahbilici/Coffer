@@ -65,8 +65,8 @@ pub struct FieldView {
 #[derive(Serialize)]
 pub struct LineView {
     /// `same`, `add`, `del` or `gap` (unchanged lines left out).
-    op: &'static str,
-    text: String,
+    pub op: &'static str,
+    pub text: String,
 }
 
 pub fn counts(conn: &Connection) -> AppResult<ChangeCounts> {
@@ -369,7 +369,7 @@ fn entry(row: &Row, names: &Names) -> EntryView {
 }
 
 /// A line diff of two texts, with unchanged runs longer than four lines folded into a gap.
-fn diff(before: &str, after: &str) -> Vec<LineView> {
+pub(crate) fn diff(before: &str, after: &str) -> Vec<LineView> {
     let a: Vec<&str> = before.lines().collect();
     let b: Vec<&str> = after.lines().collect();
     // Longest common subsequence, by the usual table.

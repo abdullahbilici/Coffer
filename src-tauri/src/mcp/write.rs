@@ -40,7 +40,7 @@ pub fn catalog() -> Vec<Spec> {
     vec![
         Spec {
             name: "create",
-            description: "Create notes, folders and projects: one note, or a whole tree in one call. `at` is where the entries go (a project or folder); without it, entries must be projects. With make_path: true, whatever is missing on the `at` path is created, project included. Text is markdown; write fields as lines like Host: `10.0.0.5`. Put an existing secret in by its handle ([s41]): it moves here from where it was (to merge or split notes). Put an empty secret `!!` where a new secret belongs (Password: `!!`): the owner fills it in Coffer. Names are unique within a folder, so search first and update what exists instead of adding a duplicate.\nExample: create {\"at\": \"Skyline/Servers\", \"make_path\": true, \"entries\": [{\"note\": \"Nimbus server\", \"text\": \"Host: `203.0.113.5`\\nUser: `root`\\nPassword: `!!`\", \"tags\": [\"env/prod\"]}, {\"folder\": \"Old\", \"entries\": [{\"note\": \"Legacy box\"}]}]}",
+            description: "Create notes, folders and projects: one note, or a whole tree in one call. `at` is where the entries go (a project or folder); without it, entries must be projects. With make_path: true, whatever is missing on the `at` path is created, project included. Text is markdown; write fields as lines like Host: `10.0.0.5`. Put an existing secret in by its handle ([s41]): it moves here from where it was (to merge or split notes), and the result shows the lines it changed there. Put an empty secret `!!` where a new secret belongs (Password: `!!`): the owner fills it in Coffer. Names are unique within a folder, so search first and update what exists instead of adding a duplicate.\nExample: create {\"at\": \"Skyline/Servers\", \"make_path\": true, \"entries\": [{\"note\": \"Nimbus server\", \"text\": \"Host: `203.0.113.5`\\nUser: `root`\\nPassword: `!!`\", \"tags\": [\"env/prod\"]}, {\"folder\": \"Old\", \"entries\": [{\"note\": \"Legacy box\"}]}]}",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -88,7 +88,7 @@ pub fn catalog() -> Vec<Spec> {
         },
         Spec {
             name: "update",
-            description: "Change an existing thing. Only the fields you pass change:\n- name: rename a project, folder, note (its title), todo or payment.\n- text: replace the WHOLE text of a note, a project's overview or a todo's description. For a few lines, edit_text is safer and cheaper.\n- tags (replaces all), add_tags, remove_tags: notes.\n- done, due (YYYY-MM-DD or null), note (linked note or null): todos.\n- amount with amount_from (a new price from that date, default today), currency, cycle, start, cancel (YYYY-MM-DD or null): payments.\nSecrets are handles like [s41]: keep, reorder or drop them (a dropped secret is deleted, undoably), or write a handle from another note, overview or todo to move that secret here; the same handle twice keeps a copy. `!!` adds an empty secret. You can't write a value. A secure note's text is one secret: it takes name and tags, and moves or deletes whole. Returns the result as get shows it, plus the line each moved secret left behind.\nExample: update {\"target\": \"todo:4\", \"done\": true}",
+            description: "Change an existing thing. Only the fields you pass change:\n- name: rename a project, folder, note (its title), todo or payment.\n- text: replace the WHOLE text of a note, a project's overview or a todo's description. For a few lines, edit_text is safer and cheaper.\n- tags (replaces all), add_tags, remove_tags: notes.\n- done, due (YYYY-MM-DD or null), note (linked note or null): todos.\n- amount with amount_from (a new price from that date, default today), currency, cycle, start, cancel (YYYY-MM-DD or null): payments.\nSecrets are handles like [s41]: keep, reorder or drop them (a dropped secret is deleted, undoably), or write a handle from another note, overview or todo to move that secret here; the same handle twice keeps a copy. `!!` adds an empty secret. You can't write a value. A secure note's text is one secret: it takes name and tags, and moves or deletes whole. Returns the result as get shows it, plus the lines each moved secret changed where it was (a line left holding only its label goes).\nExample: update {\"target\": \"todo:4\", \"done\": true}",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1604,18 +1604,39 @@ mod tests {
             split.contains("moved [s3] here from note:1 Skyline/Servers/Nimbus server"),
             "{split}"
         );
+        // Its line held nothing else, so it went too; the result says so.
+        assert!(split.contains("there:\n  - Key: [s3]"), "{split}");
         assert!(
-            get(&conn, "note:1").contains("Key: \nPanel"),
+            get(&conn, "note:1").ends_with("Password: [s2]\nPanel password: `!!`"),
             "{}",
             get(&conn, "note:1")
         );
-        assert!(get(&conn, "note:5").ends_with("SSH key: [s3]"));
+        // A line with more than the label keeps it.
+        let keep = write(
+            &conn,
+            "update",
+            json!({ "target": "note:5", "text": "SSH key: [s3] (rotated 2026)" }),
+        )
+        .unwrap();
+        let merged = write(
+            &conn,
+            "edit_text",
+            json!({ "target": "note:4", "edits": [{ "old": "", "new": "[s3]" }] }),
+        )
+        .unwrap();
+        assert!(
+            merged
+                .contains("there:\n  - SSH key: [s3] (rotated 2026)\n  + SSH key:  (rotated 2026)"),
+            "{keep}\n{merged}"
+        );
+        write(&conn, "undo", json!({ "change": change(&merged) })).unwrap();
+        assert!(get(&conn, "note:5").ends_with("SSH key: [s3] (rotated 2026)"));
 
         // Merge back, and from the overview too; then the empty note goes to the Trash.
         round_trip(
             &conn,
             "edit_text",
-            json!({ "target": "note:1", "edits": [{ "old": "Key: ", "new": "Key: [s3] admin: [s1]" }] }),
+            json!({ "target": "note:1", "edits": [{ "old": "", "new": "Key: [s3] admin: [s1]" }] }),
         );
         // The same handle twice keeps a copy.
         let copy = round_trip(

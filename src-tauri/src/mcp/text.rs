@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     assistant::draft::names_secret,
+    commands::changes::diff,
     db::{
         changes::{Kind, Recorder},
         secrets::{self as stored, Owner, Record, Spans},
@@ -282,23 +283,39 @@ pub fn store(
                 .collect()
         };
         let kept: Vec<Record> = records
-            .into_iter()
+            .iter()
             .filter(|r| !r.id.is_some_and(|id| ids.contains(&id)))
+            .cloned()
             .collect();
+        let handle = |r: &Record| format!("[s{}]", r.id.unwrap_or_default());
+        let before = secrets::replace_markers(&template, |k| {
+            records.get(k).map(handle).unwrap_or_default()
+        });
         let left =
             secrets::replace_markers(&template, |k| match positions.get(k).copied().flatten() {
                 Some(j) => format!("`!{j}!`"),
-                None => String::new(),
+                None => GONE.to_string(),
             });
+        let left = drop_bare_labels(&left);
+        let after =
+            secrets::replace_markers(&left, |j| kept.get(j).map(handle).unwrap_or_default());
         let spans = (!kept.is_empty()).then_some(Spans::Records(kept));
         stored::store(conn, from, &left, spans.as_ref(), now)?;
         touch_updated(conn, from, now)?;
         let handles: Vec<String> = ids.iter().map(|id| format!("[s{id}]")).collect();
-        lines.push(format!(
-            "moved {} here from {}",
+        let mut line = format!(
+            "moved {} here from {}; there:",
             handles.join(" "),
             owner_label(v, from)
-        ));
+        );
+        for change in diff(&before, &after) {
+            match change.op {
+                "del" => line.push_str(&format!("\n  - {}", change.text)),
+                "add" => line.push_str(&format!("\n  + {}", change.text)),
+                _ => {}
+            }
+        }
+        lines.push(line);
     }
     for id in stored::ids_of(conn, owner)? {
         if !recorder.knows(Kind::Secret, id) {
@@ -306,6 +323,28 @@ pub fn store(
         }
     }
     Ok(lines)
+}
+
+/// Marks where a moved secret was, until its line is looked at.
+const GONE: &str = "\u{1}";
+
+/// The text with the marks of moved secrets taken out, and every line they leave holding only a
+/// label (`Password:`) or nothing removed.
+fn drop_bare_labels(text: &str) -> String {
+    text.split('\n')
+        .filter_map(|line| {
+            if !line.contains(GONE) {
+                return Some(line.to_string());
+            }
+            let line = line.replace(GONE, "");
+            let t = line.trim();
+            let label = t
+                .strip_suffix(':')
+                .is_some_and(|l| !l.contains(':') && !l.contains('`'));
+            (!t.is_empty() && !label).then_some(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn kind_of(owner: Owner) -> Kind {
