@@ -27,6 +27,7 @@ export function ShortcutField({ label, value, onChange }: Props) {
         type="button"
         aria-label={label}
         className={styles.keys}
+        data-recording={recording || undefined}
         onClick={() => setRecording(true)}
         onBlur={() => setRecording(false)}
         onKeyDown={(e) => {

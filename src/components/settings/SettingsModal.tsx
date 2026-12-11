@@ -48,6 +48,8 @@ export function SettingsModal(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // A shortcut field taking keys uses Esc to stop recording, not to close Settings.
+      if (document.activeElement?.closest("[data-recording]")) return;
       event.preventDefault();
       onClose();
     };
