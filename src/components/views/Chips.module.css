@@ -38,45 +38,14 @@
   transition: background var(--duration-base) var(--ease-out);
 }
 
-/* An empty secret to fill in: the masked secret's quiet shape, outlined. */
-.empty {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  margin-left: -3px;
-  padding: 0 6px 0 4px;
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-sm);
-  /* Readable like any label: the dashed frame alone says it's empty. */
-  color: var(--color-text-secondary);
-  line-height: 1.45;
-  vertical-align: baseline;
-}
-
-.emptyButton {
-  background: transparent;
-  font-family: inherit;
-  transition:
-    background var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
-}
-
-.emptyButton:hover {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
-/* The empty chip, being filled: the same footprint, a solid frame. */
+/* An empty secret being filled: a field inside the masked secret's shape. */
 .emptyField {
   width: 16ch;
-  height: 20px;
-  margin-left: -3px;
+  height: 18px;
+  margin: 1px 0;
   padding: 0 4px;
   border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
+  border-radius: 3px;
   outline: none;
   background: var(--color-bg-elevated);
   color: var(--color-text);
