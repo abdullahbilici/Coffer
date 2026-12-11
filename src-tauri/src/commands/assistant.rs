@@ -49,9 +49,6 @@ const API_KEY_LABEL: &str = "assistant API key";
 
 /// Mirrored by `useAssistant`.
 const ASSISTANT_EVENT: &str = "assistant-event";
-/// Emitted once a draft is applied, so a window that didn't apply it reloads the tree.
-/// Mirrored by `useVault`.
-const VAULT_CHANGED: &str = "vault-changed";
 
 const MAX_CONTEXT_LEN: usize = 20_000;
 /// A warm-up is on its way; the next one waits for it to finish.
@@ -579,7 +576,8 @@ pub fn apply_draft(
     let message = with_status(message, DraftStatus::Applied);
     conversations::update_message(&change, message.id, &seal_turn(&key, &message.turn)?)?;
     change.commit()?;
-    let _ = app.emit(VAULT_CHANGED, ());
+    // A window that didn't apply it reloads the tree.
+    let _ = app.emit(crate::external::VAULT_CHANGED, ());
     Ok(message)
 }
 

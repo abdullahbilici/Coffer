@@ -90,6 +90,12 @@ fn empty_secrets(conn: &rusqlite::Connection) -> AppResult<Vec<EmptySecret>> {
     Ok(empties)
 }
 
+/// Looks for changes another process made (`external`); the windows reload if there were.
+#[tauri::command]
+pub fn check_vault(app: tauri::AppHandle) -> bool {
+    crate::external::check(&app)
+}
+
 /// Takes entries out of the Inbox: the owner keeps them where they are.
 #[tauri::command]
 pub fn accept_inbox(state: State<AppState>, entries: Vec<PinRef>) -> AppResult<()> {

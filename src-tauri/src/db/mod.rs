@@ -251,6 +251,11 @@ fn open_existing(path: &Path, mode: OpenFlags) -> AppResult<Connection> {
     }
 }
 
+/// Moves whenever another connection commits to the vault file (not this one's own commits).
+pub fn data_version(conn: &Connection) -> AppResult<i64> {
+    Ok(conn.pragma_query_value(None, "data_version", |row| row.get(0))?)
+}
+
 fn migrate(conn: &Connection) -> AppResult<()> {
     migrate_to(conn, MIGRATIONS.len())
 }

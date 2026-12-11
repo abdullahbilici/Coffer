@@ -9,6 +9,7 @@ mod db;
 #[cfg(debug_assertions)]
 mod dev;
 mod error;
+mod external;
 mod links;
 mod lock_events;
 mod masked;
@@ -83,6 +84,7 @@ pub fn run() {
                 }
             }
             backup::spawn_worker(app.handle().clone());
+            external::watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -131,6 +133,7 @@ pub fn run() {
             masked_cmd::preview_masked_import,
             masked_cmd::apply_masked_import,
             vault::get_tree,
+            vault::check_vault,
             vault::accept_inbox,
             links_cmd::take_link,
             projects::get_project,
@@ -162,6 +165,12 @@ pub fn run() {
         // The hidden capture panel would otherwise keep Coffer running once the main window
         // closes; Coffer has no background mode.
         .on_window_event(|window, event| {
+            // Back from another app (an MCP client, say): pick up what it wrote.
+            if window.label() == capture::MAIN_LABEL
+                && matches!(event, tauri::WindowEvent::Focused(true))
+            {
+                external::check(window.app_handle());
+            }
             if window.label() == capture::MAIN_LABEL
                 && matches!(event, tauri::WindowEvent::Destroyed)
             {

@@ -27,7 +27,7 @@ import { useNavigation } from "../hooks/useNavigation";
 import { useSession } from "../hooks/useSession";
 import { useToast } from "../hooks/useToast";
 import { useVault } from "../hooks/useVault";
-import { api, errorMessage } from "../lib/api";
+import { api, errorMessage, type Tree } from "../lib/api";
 import { linkTarget } from "../lib/links";
 import { hasTag } from "../lib/tags";
 import type { Copy, Run } from "./actions";
@@ -160,29 +160,38 @@ export function App() {
   }, [reload, showToast]);
 
   // Registered once; reads the latest tree and handlers through a ref.
-  const followLink = useRef<(url: string) => void>(() => {});
-  followLink.current = (url) => {
+  const followLink = useRef<(url: string, known?: Tree) => void>(() => {});
+  followLink.current = (url, known) => {
     const target = linkTarget(url);
-    if (!tree || !target) return;
-    const missing = () => showToast("Nothing at that link");
+    const vault = known ?? tree;
+    if (!vault || !target) return;
+    // Not here yet: another process (an MCP client) may have just written it. Look once.
+    const missing = () => {
+      if (known) return showToast("Nothing at that link");
+      void run(async () => {
+        await api.checkVault();
+        await reload();
+        followLink.current(url, await api.getTree());
+      });
+    };
     switch (target.kind) {
       case "item": {
-        const item = tree.items.find((i) => i.id === target.id);
+        const item = vault.items.find((i) => i.id === target.id);
         if (!item) return missing();
         expansion.expandTo(item.projectId, item.folderId);
         const secret = target.secret ?? undefined;
         return nav.select({ kind: "item", id: item.id, ...(secret !== undefined && { secret }) });
       }
       case "project":
-        if (!tree.projects.some((p) => p.id === target.id)) return missing();
+        if (!vault.projects.some((p) => p.id === target.id)) return missing();
         return actions.selectProject(target.id);
       case "folder":
-        if (!tree.folders.some((f) => f.id === target.id)) return missing();
+        if (!vault.folders.some((f) => f.id === target.id)) return missing();
         return actions.selectFolder(target.id);
       case "todo": {
-        const todo = tree.todos.find((t) => t.id === target.id);
+        const todo = vault.todos.find((t) => t.id === target.id);
         if (!todo) return missing();
-        const note = tree.items.find((i) => i.id === todo.itemId);
+        const note = vault.items.find((i) => i.id === todo.itemId);
         return note ? actions.openItem(note) : actions.selectTodos();
       }
     }

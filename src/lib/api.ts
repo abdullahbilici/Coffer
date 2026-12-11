@@ -361,6 +361,8 @@ export const api = {
   /** The `coffer://` link waiting to be opened, once. */
   /** `DEV` or `DEV INSECURE` in a debug build; release builds never ask. */
   devBadge: () => invoke<string | null>("dev_badge"),
+  /** Looks for changes another process made; every window reloads if there were. */
+  checkVault: () => invoke<boolean>("check_vault"),
   takeLink: () => invoke<string | null>("take_link"),
   /** Takes entries out of the Inbox; they stay where they are. */
   acceptInbox: (entries: PinRef[]) => invoke<void>("accept_inbox", { entries }),
