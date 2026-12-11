@@ -46,6 +46,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Known before entering; an empty vault offers a restore on the launch screen. */
   const [vaultEmpty, setVaultEmpty] = useState(false);
+  /** Settings → Assistant; off hides the assistant everywhere. */
+  const [assistantOn, setAssistantOn] = useState(false);
 
   const { show: showToast } = toast;
   const showError = useCallback((error: unknown) => showToast(errorMessage(error)), [showToast]);
@@ -97,6 +99,12 @@ export function App() {
     });
   }, [run, unlock]);
 
+  const { entered } = session;
+  useEffect(() => {
+    if (!entered) return;
+    void run(async () => setAssistantOn((await api.getSettings()).assistant.enabled));
+  }, [entered, run]);
+
   const { select } = nav;
   const restored = useCallback(async () => {
     await reload();
@@ -112,7 +120,7 @@ export function App() {
       if (event.code === "Comma" || event.key === ",") {
         event.preventDefault();
         setSettingsOpen(true);
-      } else if (event.code === "KeyJ" || event.key.toLowerCase() === "j") {
+      } else if (assistantOn && (event.code === "KeyJ" || event.key.toLowerCase() === "j")) {
         event.preventDefault();
         selectAssistant();
         requestAnimationFrame(() => composerRef.current?.focus());
@@ -120,7 +128,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectAssistant]);
+  }, [selectAssistant, assistantOn]);
 
   // Registered once; reads the latest handlers through a ref.
   const openFromCapture = useRef<(id: number) => void>(() => {});
@@ -223,6 +231,7 @@ export function App() {
       case "payments":
         return <PaymentsView tree={tree} actions={actions} />;
       case "assistant":
+        if (!assistantOn) return <EmptyView />;
         return (
           <AssistantView
             assistant={assistant}
@@ -267,6 +276,7 @@ export function App() {
         session={session}
         onLock={() => run(session.lock)}
         onSettings={() => setSettingsOpen(true)}
+        assistant={assistantOn}
         actions={actions}
       />
       <main className={styles.main}>
@@ -289,6 +299,7 @@ export function App() {
           appearance={appearance}
           onAppearanceChange={setAppearance}
           onRestored={restored}
+          onAssistantChange={setAssistantOn}
           onClose={closeSettings}
         />
       )}

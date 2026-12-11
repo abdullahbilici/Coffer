@@ -92,13 +92,15 @@ export function GeneralSection({ settings, onChange, session, run, ...props }: P
           onChange={(on) => void setClipboardConcealed(on)}
         />
       </SettingRow>
-      <SettingRow label="Quick capture">
-        <ShortcutField
-          label="Quick capture shortcut"
-          value={settings.captureShortcut}
-          onChange={setCaptureShortcut}
-        />
-      </SettingRow>
+      {settings.assistant.enabled && (
+        <SettingRow label="Quick capture">
+          <ShortcutField
+            label="Quick capture shortcut"
+            value={settings.captureShortcut}
+            onChange={setCaptureShortcut}
+          />
+        </SettingRow>
+      )}
       <SettingRow label="Appearance">
         <Segmented
           value={props.appearance}

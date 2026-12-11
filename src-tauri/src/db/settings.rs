@@ -22,6 +22,7 @@ const ASSISTANT_MODEL: &str = "assistant_model";
 const ASSISTANT_CONTEXT: &str = "assistant_context";
 const ASSISTANT_KEY_SET: &str = "assistant_key_set";
 const ASSISTANT_KEEP_ALIVE: &str = "assistant_keep_alive_secs";
+const ASSISTANT_ENABLED: &str = "assistant_enabled";
 const MCP_ACCESS: &str = "mcp_access";
 const CAPTURE_SHORTCUT: &str = "capture_shortcut";
 
@@ -71,6 +72,9 @@ pub struct BackupSettings {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantSettings {
+    /// The assistant and quick capture are on. Off by default: nothing then talks to a model
+    /// server, and the capture panel and its shortcut don't exist.
+    pub enabled: bool,
     /// Base URL of an Ollama server.
     pub url: String,
     pub model: String,
@@ -164,6 +168,7 @@ pub fn load(conn: &Connection) -> AppResult<Settings> {
             last_error: get(conn, BACKUP_LAST_ERROR)?,
         },
         assistant: AssistantSettings {
+            enabled: assistant_enabled(conn)?,
             url: get(conn, ASSISTANT_URL)?.unwrap_or_else(|| DEFAULT_ASSISTANT_URL.to_string()),
             model: get(conn, ASSISTANT_MODEL)?
                 .unwrap_or_else(|| DEFAULT_ASSISTANT_MODEL.to_string()),
@@ -218,6 +223,14 @@ pub fn set_assistant(conn: &Connection, url: &str, model: &str, context: &str) -
     set(conn, ASSISTANT_CONTEXT, context)
 }
 
+pub fn assistant_enabled(conn: &Connection) -> AppResult<bool> {
+    get_flag(conn, ASSISTANT_ENABLED, false)
+}
+
+pub fn set_assistant_enabled(conn: &Connection, on: bool) -> AppResult<()> {
+    set_flag(conn, ASSISTANT_ENABLED, on)
+}
+
 pub fn set_assistant_keep_alive(conn: &Connection, secs: Option<u64>) -> AppResult<()> {
     set_secs(conn, ASSISTANT_KEEP_ALIVE, secs, KEEP_ALIVE_CHOICES)
 }
@@ -265,6 +278,7 @@ mod tests {
         assert_eq!(settings.assistant.model, DEFAULT_ASSISTANT_MODEL);
         assert!(settings.assistant.context.is_empty() && !settings.assistant.has_api_key);
         assert_eq!(settings.assistant.keep_alive_secs, Some(DEFAULT_KEEP_ALIVE));
+        assert!(!settings.assistant.enabled);
         assert!(!settings.mcp_access);
         assert_eq!(
             settings.capture_shortcut.as_deref(),

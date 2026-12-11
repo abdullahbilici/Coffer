@@ -49,11 +49,15 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join(db_file()))?;
             let shortcut = db::settings::capture_shortcut(&conn)?;
+            let assistant = db::settings::assistant_enabled(&conn)?;
             app.manage(AppState::new(conn));
-            capture::create(app.handle())?;
-            // A shortcut another app took since it was set just doesn't open the panel until
-            // another one is picked in Settings.
-            let _ = capture::register(app.handle(), shortcut.as_deref());
+            // Quick capture is the assistant's: with it off, no panel and no shortcut.
+            if assistant {
+                capture::create(app.handle())?;
+                // A shortcut another app took since it was set just doesn't open the panel
+                // until another one is picked in Settings.
+                let _ = capture::register(app.handle(), shortcut.as_deref());
+            }
             lock_events::observe(app.handle());
             backup::spawn_worker(app.handle().clone());
             Ok(())
@@ -75,6 +79,7 @@ pub fn run() {
             capture_cmd::fit_capture,
             capture_cmd::open_in_coffer,
             assistant_cmd::save_assistant_settings,
+            assistant_cmd::set_assistant_enabled,
             assistant_cmd::assistant_models,
             assistant_cmd::warm_up_assistant,
             assistant_cmd::list_conversations,

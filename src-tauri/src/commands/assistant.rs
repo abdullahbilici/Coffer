@@ -30,6 +30,7 @@ use crate::{
         reply::{self, Io, Prompts},
         split_thinking, system_prompt, title_from,
     },
+    capture,
     crypto::{self, VaultKey},
     db::{
         Change, SecureBody, conversations,
@@ -197,6 +198,41 @@ fn stored_api_key() -> AppResult<Option<Zeroizing<String>>> {
         .map_err(|_| AppError::Keychain("Corrupted assistant API key".to_string()))
 }
 
+/// Turns the assistant and quick capture on or off. Off unregisters the shortcut and hides the
+/// panel; on creates the panel if this run hasn't yet and registers the stored shortcut.
+#[tauri::command]
+pub fn set_assistant_enabled(
+    app: AppHandle,
+    state: State<AppState>,
+    on: bool,
+) -> AppResult<Settings> {
+    let conn = state.db();
+    state.session().require_unlocked()?;
+    settings::set_assistant_enabled(&conn, on)?;
+    if on {
+        if app.get_webview_window(capture::LABEL).is_none() {
+            capture::create(&app).map_err(|e| AppError::Invalid(e.to_string()))?;
+        }
+        // Like at launch: a shortcut another app took just doesn't open the panel.
+        let _ = capture::register(&app, settings::capture_shortcut(&conn)?.as_deref());
+    } else {
+        capture::register(&app, None)?;
+        if let Some(panel) = app.get_webview_window(capture::LABEL) {
+            let _ = panel.hide();
+        }
+    }
+    settings::load(&conn)
+}
+
+/// Refuses while the assistant is switched off: nothing may reach a model server then.
+fn require_enabled(assistant: &AssistantSettings) -> AppResult<()> {
+    if assistant.enabled {
+        Ok(())
+    } else {
+        Err(AppError::Invalid("The assistant is off".to_string()))
+    }
+}
+
 /// The configured model server, keeping the model loaded as long as the settings say.
 fn model_for(assistant: &AssistantSettings, cancel: Arc<AtomicBool>) -> AppResult<Ollama> {
     let api_key = if assistant.has_api_key {
@@ -216,7 +252,7 @@ fn model_for(assistant: &AssistantSettings, cancel: Arc<AtomicBool>) -> AppResul
 pub fn warm_up_assistant(state: State<AppState>) -> AppResult<()> {
     state.session().require_entered()?;
     let assistant = settings::load(&state.db())?.assistant;
-    if WARMING.swap(true, Ordering::SeqCst) {
+    if !assistant.enabled || WARMING.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
     thread::spawn(move || {
@@ -235,7 +271,8 @@ pub fn unload_model(state: &AppState) {
     let Ok(settings) = settings::load(&state.db()) else {
         return;
     };
-    if settings.assistant.keep_alive_secs.is_none()
+    if settings.assistant.enabled
+        && settings.assistant.keep_alive_secs.is_none()
         && let Ok(model) = model_for(&settings.assistant, Arc::default())
     {
         let _ = model.unload();
@@ -252,6 +289,7 @@ pub async fn assistant_models(
 ) -> AppResult<Vec<String>> {
     state.session().require_entered()?;
     let assistant = settings::load(&state.db())?.assistant;
+    require_enabled(&assistant)?;
     let typed = api_key
         .map(Zeroizing::new)
         .filter(|key| !key.trim().is_empty());
@@ -329,6 +367,7 @@ pub fn send_message(
     }
     let (conversation, message) = {
         let conn = state.db();
+        require_enabled(&settings::load(&conn)?.assistant)?;
         let key = history_key(&state)?;
         let now = now_millis();
         let (id, title, created_at) = match conversation_id {

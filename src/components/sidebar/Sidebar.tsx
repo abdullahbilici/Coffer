@@ -44,6 +44,8 @@ type Props = {
   session: Session;
   onLock: () => void;
   onSettings: () => void;
+  /** The assistant is switched on, so it has a place here. */
+  assistant: boolean;
   actions: VaultActions;
 };
 
@@ -109,12 +111,14 @@ export function Sidebar(props: Props) {
           selected={selection?.kind === "payments"}
           onClick={actions.selectPayments}
         />
-        <PlaceRow
-          icon={Sparkles}
-          label="Assistant"
-          selected={selection?.kind === "assistant"}
-          onClick={actions.selectAssistant}
-        />
+        {props.assistant && (
+          <PlaceRow
+            icon={Sparkles}
+            label="Assistant"
+            selected={selection?.kind === "assistant"}
+            onClick={actions.selectAssistant}
+          />
+        )}
       </nav>
 
       <SplitPanes

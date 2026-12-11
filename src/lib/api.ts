@@ -31,6 +31,8 @@ export type BackupSettings = {
 };
 
 export type AssistantSettings = {
+  /** The assistant and quick capture are on; off, nothing talks to a model server. */
+  enabled: boolean;
   /** Base URL of an Ollama server. */
   url: string;
   model: string;
@@ -298,6 +300,7 @@ export const api = {
     apiKey: string | null,
     keepAliveSecs: number | null,
   ) => invoke<Settings>("save_assistant_settings", { url, model, context, apiKey, keepAliveSecs }),
+  setAssistantEnabled: (on: boolean) => invoke<Settings>("set_assistant_enabled", { on }),
   /** Loads the model in the background if it isn't loaded yet; resolves at once. */
   warmUpAssistant: () => invoke<void>("warm_up_assistant"),
   /** Uses the stored API key only when `url` is the saved one and no key is typed. */

@@ -36,6 +36,8 @@ type Props = {
   onAppearanceChange: (appearance: Appearance) => void;
   /** After a restore replaced the vault. */
   onRestored: () => Promise<void>;
+  /** The assistant was switched on or off. */
+  onAssistantChange: (enabled: boolean) => void;
   onClose: () => void;
 };
 
@@ -109,7 +111,10 @@ export function SettingsModal(props: Props) {
             {section === "assistant" && settings && (
               <AssistantSection
                 assistant={settings.assistant}
-                onChange={(assistant) => setSettings({ ...settings, assistant })}
+                onChange={(assistant) => {
+                  setSettings({ ...settings, assistant });
+                  props.onAssistantChange(assistant.enabled);
+                }}
                 session={session}
                 run={run}
               />

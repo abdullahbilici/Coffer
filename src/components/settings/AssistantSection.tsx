@@ -7,6 +7,7 @@ import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Input, TextArea } from "../ui/Input";
 import { Select } from "../ui/Select";
+import { Switch } from "../ui/Switch";
 import { SettingRow } from "./SettingRow";
 import styles from "./Settings.module.css";
 
@@ -27,8 +28,31 @@ type Props = {
   run: Run;
 };
 
+/** The on/off switch; while on, the model server and what the assistant should know. */
+export function AssistantSection(props: Props) {
+  const { assistant, onChange, session, run } = props;
+  const setEnabled = (on: boolean) =>
+    run(async () => {
+      const next = await session.withUnlock(() => api.setAssistantEnabled(on));
+      onChange(next.assistant);
+    });
+  return (
+    <>
+      <SettingRow label="Enable assistant">
+        <Switch
+          label="Enable assistant"
+          labelHidden
+          checked={assistant.enabled}
+          onChange={(on) => void setEnabled(on)}
+        />
+      </SettingRow>
+      {assistant.enabled && <AssistantForm {...props} />}
+    </>
+  );
+}
+
 /** The model server, the model, an optional API key and what the assistant should know. */
-export function AssistantSection({ assistant: saved, onChange, session, run }: Props) {
+function AssistantForm({ assistant: saved, onChange, session, run }: Props) {
   const [url, setUrl] = useState(saved.url);
   const [model, setModel] = useState(saved.model);
   const [context, setContext] = useState(saved.context);

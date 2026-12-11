@@ -12,6 +12,10 @@ pub fn set_capture_shortcut(
 ) -> AppResult<()> {
     let conn = state.db();
     state.session().require_unlocked()?;
+    // With the assistant off the shortcut is only stored, for when it comes back on.
+    if !settings::assistant_enabled(&conn)? {
+        return settings::set_capture_shortcut(&conn, shortcut.as_deref());
+    }
     let old = settings::capture_shortcut(&conn)?;
     if let Err(e) = capture::register(&app, shortcut.as_deref()) {
         let _ = capture::register(&app, old.as_deref());
