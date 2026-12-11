@@ -76,6 +76,20 @@ fn store_mcp_create(state: &AppState, on: bool) -> AppResult<()> {
     settings::set_mcp_create(&conn, on)
 }
 
+/// What a debug build calls itself in the sidebar: `DEV`, or `DEV INSECURE` when it runs with the
+/// fixed dev key. `None` in release builds.
+#[tauri::command]
+pub fn dev_badge() -> Option<&'static str> {
+    #[cfg(debug_assertions)]
+    return Some(if crate::dev::insecure() {
+        "DEV INSECURE"
+    } else {
+        "DEV"
+    });
+    #[cfg(not(debug_assertions))]
+    None
+}
+
 /// The command that registers this binary with Claude Code.
 #[tauri::command]
 pub fn mcp_command(state: State<AppState>) -> AppResult<String> {

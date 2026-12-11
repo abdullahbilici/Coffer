@@ -64,6 +64,11 @@ pub fn run() {
                 // until another one is picked in Settings.
                 let _ = capture::register(app.handle(), shortcut.as_deref());
             }
+            // A dev window must never pass for the real app.
+            #[cfg(debug_assertions)]
+            if let Some(window) = app.get_webview_window(capture::MAIN_LABEL) {
+                window.set_title("Coffer Dev")?;
+            }
             lock_events::observe(app.handle());
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
@@ -91,6 +96,7 @@ pub fn run() {
             settings::copy_secret,
             settings::set_mcp_access,
             settings::set_mcp_create,
+            settings::dev_badge,
             settings::mcp_command,
             capture_cmd::set_capture_shortcut,
             capture_cmd::hide_capture,

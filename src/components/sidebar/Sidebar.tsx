@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronsDownUp,
   Inbox,
@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { VaultActions } from "../../app/actions";
 import type { Session } from "../../hooks/useSession";
-import type { Tree } from "../../lib/api";
+import { api, type Tree } from "../../lib/api";
 import type { Selection, TreeSection } from "../../lib/selection";
 import { cx } from "../../lib/cx";
 import { today } from "../../lib/dates";
@@ -78,7 +78,9 @@ export function Sidebar(props: Props) {
 
   return (
     <aside className={styles.sidebar}>
-      <div className={styles.titlebar} data-tauri-drag-region />
+      <div className={styles.titlebar} data-tauri-drag-region>
+        {import.meta.env.DEV && <DevBadge />}
+      </div>
 
       <div className={styles.search}>
         <Search size={14} strokeWidth={1.75} className={styles.searchIcon} />
@@ -214,6 +216,20 @@ function CollapseAll({ section, onCollapseAll }: Props & { section: TreeSection 
       size="sm"
       onClick={() => onCollapseAll(section)}
     />
+  );
+}
+
+/** Marks a debug build, so it's never mistaken for the real app. */
+function DevBadge() {
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    api.devBadge().then(setLabel, () => {});
+  }, []);
+  if (!label) return null;
+  return (
+    <span className={styles.devBadge} data-tauri-drag-region>
+      {label}
+    </span>
   );
 }
 

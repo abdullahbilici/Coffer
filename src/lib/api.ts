@@ -348,6 +348,8 @@ export const api = {
   applyMaskedImport: (dir: string, token: string) =>
     invoke<void>("apply_masked_import", { dir, token }),
   /** The `coffer://` link waiting to be opened, once. */
+  /** `DEV` or `DEV INSECURE` in a debug build; release builds never ask. */
+  devBadge: () => invoke<string | null>("dev_badge"),
   takeLink: () => invoke<string | null>("take_link"),
   /** Takes entries out of the Inbox; they stay where they are. */
   acceptInbox: (entries: PinRef[]) => invoke<void>("accept_inbox", { entries }),
