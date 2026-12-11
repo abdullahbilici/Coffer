@@ -35,6 +35,29 @@ export function secretValues(body: string): string[] {
   });
 }
 
+/** An empty secret (`` `!!` ``): a place for a value still to be filled in. */
+export const EMPTY_SECRET = "!!";
+
+/** Whether `value` can be a secret: something, with no backtick or line break in it. */
+export const isSecretValue = (value: string): boolean => value.length > 0 && !/[`\n\r]/.test(value);
+
+/**
+ * `body` with its `n`-th empty secret (counting from 0, in reading order) filled with `value`;
+ * `null` if there is no such empty secret or `value` can't be a secret.
+ */
+export function fillEmptySecret(body: string, n: number, value: string): string | null {
+  if (!isSecretValue(value)) return null;
+  let seen = 0;
+  for (const match of body.matchAll(SPAN)) {
+    if (match[1] !== EMPTY_SECRET) continue;
+    if (seen++ === n) {
+      const at = match.index;
+      return `${body.slice(0, at)}\`!${value}!\`${body.slice(at + match[0].length)}`;
+    }
+  }
+  return null;
+}
+
 /** The body without markup, for "Copy all". */
 export function toPlainText(body: string): string {
   return body.replace(SPAN, (_, content: string) => asSecret(content) ?? content);

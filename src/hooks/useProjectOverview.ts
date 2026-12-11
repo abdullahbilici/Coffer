@@ -25,6 +25,7 @@ export function useProjectOverview({ projectId, run, session, onCopy }: Options)
     protected: project?.hasSecrets ?? false,
     wholeBody: false,
     reveal: () => api.revealProjectReadme(projectId),
+    save: (readme) => saveReadme(readme),
     session,
     run,
     onCopy,
@@ -43,6 +44,11 @@ export function useProjectOverview({ projectId, run, session, onCopy }: Options)
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function saveReadme(readme: string) {
+    await session.withUnlock(() => api.updateProjectReadme(projectId, readme));
+    await load();
+  }
 
   const startEdit = (fallback: string) =>
     run(async () => {

@@ -19,6 +19,8 @@ type Props = {
   title?: ReactNode;
   /** A secret chip to point out, by marker index. */
   highlight?: number;
+  /** Stores a new body; lets empty secrets be filled in place. */
+  onSaveBody?: (body: string) => Promise<void>;
 };
 
 /** Secret index used for the whole body of a secure item. */
@@ -28,12 +30,14 @@ const WHOLE_BODY = 0;
  * An item's body with Copy all, chips and secrets. Used by the item page and search previews.
  * Secrets open masked; decrypted text lives only as long as this component.
  */
-export function ItemBody({ item, session, run, onCopy, title, highlight }: Props) {
+export function ItemBody(props: Props) {
+  const { item, session, run, onCopy, title, highlight, onSaveBody } = props;
   const { plaintext, shown, toggle, copyAll, chips } = useSecrets({
     readable: item.body ?? "",
     protected: item.secure || item.hasSecrets,
     wholeBody: item.secure,
     reveal: () => api.revealItem(item.id),
+    save: onSaveBody,
     session,
     run,
     onCopy,

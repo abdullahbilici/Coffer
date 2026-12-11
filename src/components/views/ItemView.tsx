@@ -121,6 +121,7 @@ export function ItemView(props: Props) {
           run={run}
           onCopy={onCopy}
           highlight={highlight}
+          onSaveBody={(body) => actions.saveNoteBody(item, body)}
           title={
             <>
               {item.secure && (

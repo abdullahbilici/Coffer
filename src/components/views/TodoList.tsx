@@ -107,7 +107,7 @@ function TodoRow({ todo, today, open, onToggle, tree, actions, ...rest }: RowPro
         <div className={styles.panelInner}>
           {loaded && (
             <div className={styles.details}>
-              {todo.description && <Description todo={todo} {...rest} />}
+              {todo.description && <Description todo={todo} actions={actions} {...rest} />}
               <div className={styles.footer}>
                 {note && (
                   <Button
@@ -140,18 +140,20 @@ function TodoRow({ todo, today, open, onToggle, tree, actions, ...rest }: RowPro
 
 type DescriptionProps = {
   todo: Todo;
+  actions: VaultActions;
   session: Session;
   run: Run;
   onCopy: Copy;
 };
 
 /** Rendered like a note body: markdown with chips, secrets masked until unhidden. */
-function Description({ todo, session, run, onCopy }: DescriptionProps) {
+function Description({ todo, actions, session, run, onCopy }: DescriptionProps) {
   const { chips } = useSecrets({
     readable: todo.description,
     protected: todo.hasSecrets,
     wholeBody: false,
     reveal: () => api.revealTodo(todo.id),
+    save: (description) => actions.saveTodoDescription(todo, description),
     session,
     run,
     onCopy,

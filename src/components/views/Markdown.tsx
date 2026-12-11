@@ -20,6 +20,8 @@ export type MarkdownChips = {
   onHoverSecret?: (index: number | null) => void;
   /** A secret to point out (scrolled to and briefly ringed), e.g. from a link. */
   highlight?: number;
+  /** Fills the n-th empty secret (`` `!!` ``) with a value; without it they only show. */
+  onFillEmpty?: (index: number, value: string) => Promise<void>;
 };
 
 // Chip state goes through context so `components` stays stable; recreating it would remount
@@ -86,8 +88,10 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   );
 }
 
-function Empty() {
-  return <EmptySecretChip className={styles.chip} />;
+function Empty({ index }: { index: number }) {
+  const { onFillEmpty } = useChips();
+  const fill = onFillEmpty && ((value: string) => onFillEmpty(index, value));
+  return <EmptySecretChip className={styles.chip} onFill={fill} />;
 }
 
 const components = {

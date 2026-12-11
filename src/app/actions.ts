@@ -1,4 +1,4 @@
-import type { ItemSummary, PinRef, SavePaymentInput, SaveTodoInput } from "../lib/api";
+import type { ItemSummary, PinRef, SavePaymentInput, SaveTodoInput, Todo } from "../lib/api";
 
 /** Runs an async action and reports failures as a toast. */
 export type Run = (action: () => Promise<unknown>) => Promise<void>;
@@ -29,6 +29,8 @@ export type VaultActions = {
   moveFolder: (id: number, projectId: number, parentId: number | null) => void;
 
   duplicateItem: (id: number) => void;
+  /** Stores a note's new body as it is, e.g. with an empty secret filled in. */
+  saveNoteBody: (item: ItemSummary, body: string) => Promise<void>;
   setPinned: (pin: PinRef, pinned: boolean) => void;
   /** Resolves once the tree has reloaded with the new order. */
   reorderPins: (order: PinRef[]) => Promise<void>;
@@ -43,6 +45,8 @@ export type VaultActions = {
   /** The row closes first: a toggled todo always leaves the list it was in. */
   setTodoDone: (id: number, done: boolean) => void;
   deleteTodo: (id: number) => void;
+  /** Stores a todo's new description, e.g. with an empty secret filled in. */
+  saveTodoDescription: (todo: Todo, description: string) => Promise<void>;
 
   selectPayments: () => void;
   selectInbox: () => void;

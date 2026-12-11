@@ -179,6 +179,18 @@ export function useVaultActions({
       setPinned: (pin, pinned) => mutate(() => api.setPinned(pin, pinned)),
       reorderPins: (order) => mutate(() => api.reorderPins(order)),
       duplicateItem: (id) => mutate(() => api.duplicateItem(id), openItem),
+      saveNoteBody: (item, body) =>
+        mutate(() =>
+          api.saveItem({
+            id: item.id,
+            projectId: item.projectId,
+            folderId: item.folderId,
+            title: item.title,
+            body,
+            secure: item.secure,
+            tags: item.tags,
+          }),
+        ),
       deleteItem: (id) =>
         run(async () => {
           await deleteWithExit(nodeKey.item(id), () => api.deleteItem(id));
@@ -190,6 +202,17 @@ export function useVaultActions({
       saveTodo: (input: SaveTodoInput) => saveFromEditor(() => api.saveTodo(input)),
       setTodoDone: (id, done) =>
         run(() => deleteWithExit(agendaKey.todo(id), () => api.setTodoDone(id, done))),
+      saveTodoDescription: (todo, description) =>
+        mutate(() =>
+          api.saveTodo({
+            id: todo.id,
+            projectId: todo.projectId,
+            itemId: todo.itemId,
+            title: todo.title,
+            description,
+            dueDate: todo.dueDate,
+          }),
+        ),
       deleteTodo: (id) => run(() => deleteWithExit(agendaKey.todo(id), () => api.deleteTodo(id))),
 
       selectPayments: () => select({ kind: "payments" }),

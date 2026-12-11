@@ -1,4 +1,4 @@
-import { asMarker } from "./markup";
+import { EMPTY_SECRET, asMarker } from "./markup";
 
 /**
  * Remark plugin for Coffer's markdown flavour, used by notes and project overviews:
@@ -33,22 +33,25 @@ function splitLines(text: Node): Node[] {
   ]);
 }
 
-function transform(node: Node) {
+/** Empty secrets are numbered in reading order, as `fillEmptySecret` counts them. */
+function transform(node: Node, empties: { count: number }) {
   if (!node.children) return;
   node.children = node.children.flatMap((child) => {
     if (child.type === "text") return splitLines(child);
     if (child.type !== "inlineCode") {
-      transform(child);
+      transform(child, empties);
       return [child];
     }
     const index = asMarker(child.value ?? "");
-    if (child.value === "!!") child.data = { hName: EMPTY_TAG, hChildren: [] };
-    else if (index === null) child.data = { hName: COPY_TAG };
+    if (child.value === EMPTY_SECRET) {
+      const properties = { index: empties.count++ };
+      child.data = { hName: EMPTY_TAG, hProperties: properties, hChildren: [] };
+    } else if (index === null) child.data = { hName: COPY_TAG };
     else child.data = { hName: SECRET_TAG, hProperties: { index }, hChildren: [] };
     return [child];
   });
 }
 
 export function remarkMarkup() {
-  return (tree: Node) => transform(tree);
+  return (tree: Node) => transform(tree, { count: 0 });
 }

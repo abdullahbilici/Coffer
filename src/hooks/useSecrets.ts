@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Copy, Run } from "../app/actions";
 import type { MarkdownChips } from "../components/views/Markdown";
-import { secretValues, toPlainText } from "../lib/markup";
+import { fillEmptySecret, secretValues, toPlainText } from "../lib/markup";
 import { toggled } from "../lib/sets";
 import type { Session } from "./useSession";
 
@@ -14,6 +14,8 @@ type Options = {
   wholeBody: boolean;
   /** Decrypts the full text; called once, on the first unhide or copy. */
   reveal: () => Promise<string>;
+  /** Stores a new full text (secrets written out); lets empty secrets be filled in place. */
+  save?: (text: string) => Promise<void>;
   session: Session;
   run: Run;
   onCopy: Copy;
@@ -25,7 +27,7 @@ type Options = {
  * soon as the unlock window closes or the owner unmounts.
  */
 export function useSecrets(options: Options) {
-  const { readable, wholeBody, reveal, session, run, onCopy } = options;
+  const { readable, wholeBody, reveal, save, session, run, onCopy } = options;
   const isProtected = options.protected;
   const [plaintext, setPlaintext] = useState<string | null>(null);
   const [shown, setShown] = useState<ReadonlySet<number>>(() => new Set());
@@ -69,6 +71,13 @@ export function useSecrets(options: Options) {
     onToggleSecret: toggle,
     onCopySecret: copySecret,
     onCopyText: (text) => void run(() => onCopy(text)),
+    onFillEmpty:
+      save &&
+      ((index, value) =>
+        run(async () => {
+          const filled = fillEmptySecret(await full(), index, value);
+          if (filled !== null) await save(filled);
+        })),
   };
 
   return { plaintext, shown, full, toggle, copyAll, forget, chips };

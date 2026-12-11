@@ -53,6 +53,39 @@
   vertical-align: baseline;
 }
 
+.emptyButton {
+  font-family: inherit;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.emptyButton:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* The empty chip, being filled: the same footprint, a solid frame. */
+.emptyField {
+  width: 16ch;
+  height: 20px;
+  margin-left: -3px;
+  padding: 0 4px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  vertical-align: baseline;
+  user-select: text;
+}
+
+.emptyInvalid {
+  border-color: var(--color-danger);
+}
+
 /* Every copy target shares one look: accent tint on hover, solid accent while pressed. */
 .copy {
   display: grid;

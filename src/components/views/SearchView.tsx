@@ -253,6 +253,7 @@ function NoteRow({ item, location, open, onToggle, session, run, actions, onCopy
               session={session}
               run={run}
               onCopy={onCopy}
+              actions={actions}
               onGoTo={() => actions.openItem(item)}
             />
           )}
@@ -264,6 +265,7 @@ function NoteRow({ item, location, open, onToggle, session, run, actions, onCopy
 
 type PreviewProps = {
   itemId: number;
+  actions: VaultActions;
   version: number;
   session: Session;
   run: Run;
@@ -271,7 +273,8 @@ type PreviewProps = {
   onGoTo: () => void;
 };
 
-function NotePreview({ itemId, version, session, run, onCopy, onGoTo }: PreviewProps) {
+function NotePreview(props: PreviewProps) {
+  const { itemId, actions, version, session, run, onCopy, onGoTo } = props;
   const [item, setItem] = useState<Item | null>(null);
 
   useEffect(() => {
@@ -281,7 +284,14 @@ function NotePreview({ itemId, version, session, run, onCopy, onGoTo }: PreviewP
   if (!item) return null;
   return (
     <div className={styles.preview}>
-      <ItemBody key={item.updatedAt} item={item} session={session} run={run} onCopy={onCopy} />
+      <ItemBody
+        key={item.updatedAt}
+        item={item}
+        session={session}
+        run={run}
+        onCopy={onCopy}
+        onSaveBody={(body) => actions.saveNoteBody(item, body)}
+      />
       <div className={styles.previewFooter}>
         <Button variant="ghost" size="sm" icon={ArrowRight} onClick={onGoTo}>
           Go to note
