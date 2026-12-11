@@ -38,6 +38,8 @@ type Props = {
   onRestored: () => Promise<void>;
   /** After a masked import changed the vault. */
   onImported: () => Promise<void>;
+  /** After projects were merged in from a backup. */
+  onMerged: () => Promise<void>;
   /** The assistant was switched on or off. */
   onAssistantChange: (enabled: boolean) => void;
   onClose: () => void;
@@ -109,6 +111,7 @@ export function SettingsModal(props: Props) {
                 onCopy={props.onCopy}
                 onRestored={props.onRestored}
                 onImported={props.onImported}
+                onMerged={props.onMerged}
               />
             )}
             {section === "assistant" && settings && (

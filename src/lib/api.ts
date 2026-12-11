@@ -62,6 +62,16 @@ export type Settings = {
   captureShortcut: string | null;
 };
 
+/** Mirrors `merge::Candidate`: a project in a backup. */
+export type MergeCandidate = {
+  /** Its id in the backup. */
+  id: number;
+  name: string;
+  notes: number;
+  /** A project of that name is in the vault: the merge adds to it. */
+  exists: boolean;
+};
+
 /** Mirrors `masked::Entry`: one project, folder or note a masked import changes. */
 export type MaskedChange = {
   kind: "project" | "folder" | "note";
@@ -323,6 +333,14 @@ export const api = {
     apiKey: string | null,
     keepAliveSecs: number | null,
   ) => invoke<Settings>("save_assistant_settings", { url, model, context, apiKey, keepAliveSecs }),
+  mergeCandidates: (path: string, passphrase: string) =>
+    invoke<MergeCandidate[]>("merge_candidates", { path, passphrase }),
+  /** What merging `projects` (backup ids) would create, one line each. Changes nothing. */
+  previewMerge: (path: string, passphrase: string, projects: number[]) =>
+    invoke<string[]>("preview_merge", { path, passphrase, projects }),
+  /** Merges after a backup snapshot; returns what it created. */
+  applyMerge: (path: string, passphrase: string, projects: number[]) =>
+    invoke<string[]>("apply_merge", { path, passphrase, projects }),
   /** Writes a masked copy (secrets as placeholders) into a new folder in `dir`; returns it. */
   exportMasked: (dir: string) => invoke<string>("export_masked", { dir }),
   previewMaskedImport: (dir: string) => invoke<MaskedPreview>("preview_masked_import", { dir }),

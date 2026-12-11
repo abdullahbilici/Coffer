@@ -153,6 +153,11 @@ export function App() {
     showToast("Import applied", "success");
   }, [reload, showToast]);
 
+  const merged = useCallback(async () => {
+    await reload();
+    showToast("Merge applied", "success");
+  }, [reload, showToast]);
+
   // Registered once; reads the latest tree and handlers through a ref.
   const followLink = useRef<(url: string) => void>(() => {});
   followLink.current = (url) => {
@@ -361,6 +366,7 @@ export function App() {
           onAppearanceChange={setAppearance}
           onRestored={restored}
           onImported={imported}
+          onMerged={merged}
           onAssistantChange={setAssistantOn}
           onClose={closeSettings}
         />

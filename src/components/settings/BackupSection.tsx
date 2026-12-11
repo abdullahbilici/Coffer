@@ -9,6 +9,7 @@ import { formatAgo } from "../../lib/time";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
 import { MaskedImport } from "./MaskedImport";
+import { MergeForm } from "./MergeForm";
 import { PassphraseForm } from "./PassphraseForm";
 import { RestoreForm } from "./RestoreForm";
 import { SettingRow } from "./SettingRow";
@@ -23,13 +24,16 @@ type Props = {
   onRestored: () => Promise<void>;
   /** After a masked import changed the vault. */
   onImported: () => Promise<void>;
+  /** After projects were merged in from a backup. */
+  onMerged: () => Promise<void>;
 };
 
 export function BackupSection(props: Props) {
-  const { backup, onChange, session, run, onCopy, onRestored, onImported } = props;
+  const { backup, onChange, session, run, onCopy, onRestored, onImported, onMerged } = props;
   const [changing, setChanging] = useState(false);
   const [restorePath, setRestorePath] = useState<string | null>(null);
   const [exported, setExported] = useState(false);
+  const [mergePath, setMergePath] = useState<string | null>(null);
   const [importing, setImporting] = useState<{ path: string; preview: MaskedPreview } | null>(null);
 
   const change = (action: () => Promise<{ backup: BackupSettings }>) =>
@@ -45,6 +49,12 @@ export function BackupSection(props: Props) {
     run(async () => {
       const path = await chooseBackupFile();
       if (path) setRestorePath(path);
+    });
+
+  const chooseMerge = () =>
+    run(async () => {
+      const path = await chooseBackupFile();
+      if (path) setMergePath(path);
     });
 
   const exportMasked = () =>
@@ -119,6 +129,24 @@ export function BackupSection(props: Props) {
           Choose…
         </Button>
       </SettingRow>
+      <SettingRow label="Merge">
+        <Button size="sm" onClick={chooseMerge}>
+          Merge from backup…
+        </Button>
+      </SettingRow>
+      {mergePath && (
+        <MergeForm
+          key={mergePath}
+          path={mergePath}
+          session={session}
+          run={run}
+          onMerged={async () => {
+            setMergePath(null);
+            await onMerged();
+          }}
+          onCancel={() => setMergePath(null)}
+        />
+      )}
       <SettingRow label="Masked copy">
         {exported && <span className={styles.value}>Exported</span>}
         <Button size="sm" onClick={exportMasked}>
