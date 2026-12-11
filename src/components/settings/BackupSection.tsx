@@ -3,7 +3,7 @@ import type { Copy, Run } from "../../app/actions";
 import { useNow } from "../../hooks/useNow";
 import type { Session } from "../../hooks/useSession";
 import { api, type BackupSettings, type MaskedPreview } from "../../lib/api";
-import { chooseBackupFile, chooseFolder } from "../../lib/dialogs";
+import { backupFilesIn, chooseBackupFile, chooseFolder } from "../../lib/dialogs";
 import { displayPath } from "../../lib/paths";
 import { formatAgo } from "../../lib/time";
 import { Button } from "../ui/Button";
@@ -47,13 +47,13 @@ export function BackupSection(props: Props) {
 
   const chooseRestore = () =>
     run(async () => {
-      const path = await chooseBackupFile();
+      const path = await chooseBackupFile(backupFilesIn(backup.dir));
       if (path) setRestorePath(path);
     });
 
   const chooseMerge = () =>
     run(async () => {
-      const path = await chooseBackupFile();
+      const path = await chooseBackupFile(backupFilesIn(backup.dir));
       if (path) setMergePath(path);
     });
 

@@ -62,10 +62,10 @@ const KDF: KdfParams = KdfParams {
 const KEYCHAIN_ACCOUNT: &str = "backup-key-dev";
 #[cfg(not(debug_assertions))]
 const KEYCHAIN_ACCOUNT: &str = "backup-key";
+/// Debug builds write into this folder inside the backup folder, so the backup folder itself
+/// only ever holds the real vault's backups. Mirrored by `BackupSection`.
 #[cfg(debug_assertions)]
-const FILE_PREFIX: &str = "Coffer Dev";
-#[cfg(not(debug_assertions))]
-const FILE_PREFIX: &str = "Coffer";
+const DEV_FOLDER: &str = "Dev";
 pub const FILE_EXTENSION: &str = "coffer";
 
 /// Automatic backups wait until changes have settled this long (a drag-and-drop burst, or a
@@ -599,7 +599,7 @@ pub fn snapshot_key(passphrase: &str) -> AppResult<BackupKey> {
 }
 
 /// Replaces the vault with a decrypted backup. A vault that isn't empty is first written to
-/// `Coffer <today> before restore.coffer` in `snapshot_dir`; if that fails, nothing is replaced.
+/// `<today> <time> before restore.coffer` in `snapshot_dir`; if that fails, nothing is replaced.
 pub fn restore(
     conn: &Connection,
     json: &[u8],
@@ -617,7 +617,7 @@ pub fn restore(
     vault::replace(conn, &rows)
 }
 
-/// Writes the vault as it is now to `Coffer <today> <note>.coffer` in the backup folder, e.g.
+/// Writes the vault as it is now to `<today> <time> <note>.coffer` in the backup folder, e.g.
 /// before a masked import changes it. Needs a backup passphrase set up.
 pub fn snapshot(conn: &Connection, key: &VaultKey, note: &str) -> AppResult<PathBuf> {
     let backup = settings::load(conn)?.backup;
@@ -630,21 +630,33 @@ pub fn snapshot(conn: &Connection, key: &VaultKey, note: &str) -> AppResult<Path
     write_file(Path::new(&dir), &file_name(Some(note)), &file)
 }
 
-/// One file per day, in local time; later backups that day replace it. A `note` names a file
-/// of its own that day, e.g. the snapshot taken before a restore.
+/// One file per day, in local time (`2026-12-11.coffer`); later backups that day replace it.
+/// A `note` names a safety snapshot of its own, with the time and why it was taken
+/// (`2026-12-11 14.05 before restore.coffer`). Any name restores; these are only for people.
 fn file_name(note: Option<&str>) -> String {
-    let today = time::local_today("yyyy-MM-dd");
     match note {
-        Some(note) => format!("{FILE_PREFIX} {today} {note}.{FILE_EXTENSION}"),
-        None => format!("{FILE_PREFIX} {today}.{FILE_EXTENSION}"),
+        Some(note) => {
+            let now = time::local_today("yyyy-MM-dd HH.mm");
+            format!("{now} {note}.{FILE_EXTENSION}")
+        }
+        None => format!("{}.{FILE_EXTENSION}", time::local_today("yyyy-MM-dd")),
     }
+}
+
+/// Where backups go inside the chosen folder: `Dev/` for debug builds.
+fn backup_dir(dir: &Path) -> PathBuf {
+    #[cfg(debug_assertions)]
+    return dir.join(DEV_FOLDER);
+    #[cfg(not(debug_assertions))]
+    dir.to_path_buf()
 }
 
 /// Writes next to the target, syncs and renames, so a crash never leaves a half-written
 /// backup. One writer at a time, each with its own partial file.
 fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
     let _writing = WRITING.lock().expect("backup writer lock poisoned");
-    fs::create_dir_all(dir)?;
+    let dir = backup_dir(dir);
+    fs::create_dir_all(&dir)?;
     let target = dir.join(name);
     let tag: [u8; 4] = random()?;
     let tag: String = tag.iter().map(|b| format!("{b:02x}")).collect();
@@ -864,11 +876,28 @@ mod tests {
             BackupKey::derive("old passphrase", TEST_KDF, random().unwrap()).unwrap();
         restore(&target, &json, &new_key, &snapshot_key, &dir).unwrap();
 
-        // The vault as it was is kept next to the backups, under a name of its own.
-        let snapshot = fs::read(dir.join(file_name(Some("before restore")))).unwrap();
+        // The vault as it was is kept next to the backups, named for when and why:
+        // `2026-12-11 14.05 before restore.coffer` (in `Dev/` for debug builds).
+        let files: Vec<PathBuf> = fs::read_dir(backup_dir(&dir))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1);
+        let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+        let (when, why) = name.split_at(16);
+        assert_eq!(why, " before restore.coffer", "{name}");
+        assert!(
+            when.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                10 => b == b' ',
+                13 => b == b'.',
+                _ => b.is_ascii_digit(),
+            }),
+            "{name}"
+        );
+        let snapshot = fs::read(&files[0]).unwrap();
         let before = String::from_utf8(open_file(&snapshot, "old passphrase").unwrap().to_vec());
         assert!(before.unwrap().contains("Replaced"));
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(
