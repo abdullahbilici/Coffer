@@ -50,7 +50,7 @@ const ACCESS_OFF: &str =
 const EDIT_OFF: &str = "Editing is off. Ask the owner to turn on Allow MCP to edit in Coffer's \
 Settings, under Integrations; reading works meanwhile.";
 
-const INSTRUCTIONS: &str = include_str!("instructions.md");
+const INSTRUCTIONS: &str = include_str!("instructions.txt");
 
 /// Runs the server until stdin closes. Returns the process exit code.
 pub fn serve() -> i32 {

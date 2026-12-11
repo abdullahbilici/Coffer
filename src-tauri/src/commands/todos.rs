@@ -4,7 +4,7 @@ use tauri::State;
 use super::{
     required_name,
     sealing::{open_inline, previous_spans, reseal_inline},
-    valid_date,
+    unchanged_since, valid_date,
 };
 use crate::{
     db::{
@@ -26,6 +26,8 @@ pub struct SaveTodoInput {
     title: String,
     description: String,
     due_date: Option<String>,
+    /// What the editor opened with; `None` skips the check.
+    expected_updated_at: Option<i64>,
 }
 
 #[tauri::command]
@@ -42,6 +44,9 @@ pub fn save_todo(state: State<AppState>, input: SaveTodoInput) -> AppResult<Todo
     let due_date = input.due_date.as_deref().map(valid_date).transpose()?;
     let conn = state.db();
 
+    if let Some(id) = input.id {
+        unchanged_since(&conn, "todos", id, input.expected_updated_at)?;
+    }
     let previous = match input.id {
         Some(id) => previous_spans(&conn, Owner::Todo(id))?,
         None => None,

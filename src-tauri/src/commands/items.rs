@@ -4,6 +4,7 @@ use tauri::State;
 use super::{
     ensure_folder_in_project, required_name,
     sealing::{open_encrypted, previous_spans, reseal_inline, seal},
+    unchanged_since,
 };
 use crate::{
     db::{
@@ -26,6 +27,8 @@ pub struct SaveItemInput {
     body: String,
     secure: bool,
     tags: Vec<String>,
+    /// What the editor opened with; `None` skips the check.
+    expected_updated_at: Option<i64>,
 }
 
 #[tauri::command]
@@ -59,6 +62,9 @@ pub fn save_item(state: State<AppState>, input: SaveItemInput) -> AppResult<Item
     let conn = state.db();
 
     ensure_folder_in_project(&conn, input.folder_id, input.project_id)?;
+    if let Some(id) = input.id {
+        unchanged_since(&conn, "items", id, input.expected_updated_at)?;
+    }
 
     let body = if input.secure {
         Body::Secure(seal(&state, &input.body)?)

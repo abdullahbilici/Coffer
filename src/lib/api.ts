@@ -301,6 +301,8 @@ export type SaveItemInput = {
   body: string;
   secure: boolean;
   tags: string[];
+  /** The `updatedAt` it was opened with: a save fails if it changed since (an MCP edit). */
+  expectedUpdatedAt: number | null;
 };
 
 export type SaveTodoInput = {
@@ -311,6 +313,8 @@ export type SaveTodoInput = {
   /** Full text with `` `!x!` `` secrets; the backend seals them. */
   description: string;
   dueDate: DateString | null;
+  /** The `updatedAt` it was opened with: a save fails if it changed since (an MCP edit). */
+  expectedUpdatedAt: number | null;
 };
 
 export type SavePaymentInput = {
@@ -444,8 +448,9 @@ export const api = {
   getProject: (id: number) => invoke<Project>("get_project", { id }),
   createProject: (name: string) => invoke<Project>("create_project", { name }),
   renameProject: (id: number, name: string) => invoke<void>("rename_project", { id, name }),
-  updateProjectReadme: (id: number, readme: string) =>
-    invoke<void>("update_project_readme", { id, readme }),
+  /** Fails if the overview changed since `expectedUpdatedAt` (when given). */
+  updateProjectReadme: (id: number, readme: string, expectedUpdatedAt: number | null) =>
+    invoke<void>("update_project_readme", { id, readme, expectedUpdatedAt }),
   revealProjectReadme: (id: number) => invoke<string>("reveal_project_readme", { id }),
   deleteProject: (id: number) => invoke<void>("delete_project", { id }),
 

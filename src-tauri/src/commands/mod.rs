@@ -17,7 +17,7 @@ pub mod settings;
 pub mod todos;
 pub mod vault;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::{
     db,
@@ -101,5 +101,45 @@ mod tests {
         ] {
             assert!(valid_date(bad).is_err(), "{bad}");
         }
+    }
+}
+
+/// Refuses to save over a change made since an editor opened (by `coffer --mcp`, say): the
+/// editor holds the text as it was then. `table` is `items`, `projects` or `todos`.
+pub(crate) fn unchanged_since(
+    conn: &Connection,
+    table: &str,
+    id: i64,
+    opened: Option<i64>,
+) -> AppResult<()> {
+    let Some(opened) = opened else { return Ok(()) };
+    let now: Option<i64> = conn
+        .query_row(
+            &format!("SELECT updated_at FROM {table} WHERE id = ?1"),
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match now {
+        Some(now) if now != opened => Err(AppError::Invalid(
+            "Changed elsewhere since you opened it. Close the editor to see it.".to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+    use crate::db::{open_in_memory, projects};
+
+    #[test]
+    fn a_save_over_a_newer_change_is_refused() {
+        let conn = open_in_memory();
+        let id = projects::insert(&conn, "Acme", "", 5).unwrap();
+        assert!(unchanged_since(&conn, "projects", id, Some(5)).is_ok());
+        assert!(unchanged_since(&conn, "projects", id, None).is_ok());
+        projects::rename(&conn, id, "Acme 2", 9).unwrap();
+        assert!(unchanged_since(&conn, "projects", id, Some(5)).is_err());
     }
 }
