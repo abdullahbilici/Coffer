@@ -54,7 +54,8 @@ coffer://secret/... link. Answer with the handle, the note's path and that link;
 reveals or copies the value in Coffer.
 - Never ask the owner to paste a secret, and never write a secret value into files, commits \
 or messages.
-- If creating is on, create_* tools add new projects, folders and notes to the owner's Inbox. \
+- create_* tools add new projects, folders and notes to the owner's Inbox once the owner turns \
+on Allow MCP to create notes. \
 They never change what exists. Leave an empty secret `!!` where a value goes; the owner \
 fills it in Coffer.";
 
@@ -199,8 +200,10 @@ impl Server {
                     "instructions": INSTRUCTIONS,
                 }))
             }
+            // The create tools are always listed (the list doesn't change while a client is
+            // connected); a call while creating is off gets `CREATE_OFF`.
             "tools/list" => {
-                let creating = self.creating()?;
+                self.vault()?;
                 let describe = |spec: tools::Spec, read_only: bool| {
                     json!({
                         "name": spec.name,
@@ -217,13 +220,11 @@ impl Server {
                     .into_iter()
                     .map(|spec| describe(spec, true))
                     .collect();
-                if creating {
-                    list.extend(
-                        create::catalog()
-                            .into_iter()
-                            .map(|spec| describe(spec, false)),
-                    );
-                }
+                list.extend(
+                    create::catalog()
+                        .into_iter()
+                        .map(|spec| describe(spec, false)),
+                );
                 Ok(json!({ "tools": list }))
             }
             "tools/call" => {
@@ -505,12 +506,9 @@ mod tests {
         assert_eq!(init["protocolVersion"], "2025-06-18");
         assert_eq!(init["serverInfo"]["name"], "coffer");
         let tools = responses[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
-        assert!(
-            tools
-                .iter()
-                .all(|t| t["annotations"]["readOnlyHint"] == true)
-        );
+        assert_eq!(tools.len(), 11);
+        let read_only = |t: &&Value| t["annotations"]["readOnlyHint"] == true;
+        assert_eq!(tools.iter().filter(read_only).count(), 8);
         assert_eq!(tools[1]["inputSchema"]["required"], json!(["project"]));
         let note = text(&responses[2]);
         assert!(
@@ -600,7 +598,7 @@ mod tests {
                 call(2, "create_note", note.clone()),
             ],
         );
-        assert!(!names(&off[0]).iter().any(|n| n.starts_with("create_")));
+        assert!(names(&off[0]).contains(&"create_note".to_string()));
         assert_eq!(off[1]["error"]["message"], CREATE_OFF);
         assert!(inbox::list(&vault.writer()).unwrap().is_empty());
 
