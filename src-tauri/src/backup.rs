@@ -355,7 +355,7 @@ struct PriceData {
 }
 
 /// The whole vault, decrypted, as JSON.
-fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<Vec<u8>>> {
+pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<Vec<u8>>> {
     let rows = vault::dump(conn)?;
     let projects = rows
         .projects
@@ -581,6 +581,11 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
         todos,
         payments,
     })
+}
+
+/// A decrypted backup's rows, sealed again with `key`, e.g. to merge some of them.
+pub fn open_rows(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
+    import(json, key)
 }
 
 /// The key a "before restore" snapshot is sealed with: the backup key when one is set up, else

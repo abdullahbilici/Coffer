@@ -13,6 +13,7 @@ mod links;
 mod lock_events;
 mod masked;
 mod mcp;
+mod merge;
 mod secrets;
 #[cfg(debug_assertions)]
 mod seed;
@@ -117,6 +118,9 @@ pub fn run() {
             backup_cmd::set_backup_dir,
             backup_cmd::set_backup_auto,
             backup_cmd::restore_backup,
+            backup_cmd::merge_candidates,
+            backup_cmd::preview_merge,
+            backup_cmd::apply_merge,
             masked_cmd::export_masked,
             masked_cmd::preview_masked_import,
             masked_cmd::apply_masked_import,

@@ -15,6 +15,7 @@ use crate::{
         vault,
     },
     error::{AppError, AppResult},
+    merge::{self, Candidate},
     state::AppState,
 };
 
@@ -151,4 +152,56 @@ pub async fn restore_backup(
     // The restored vault isn't a change of the day: it must not replace today's backup.
     state.session().take_changed(Duration::ZERO);
     Ok(())
+}
+
+/// Decrypts a backup with its passphrase off the main thread.
+async fn open_backup(path: String, passphrase: String) -> AppResult<Zeroizing<Vec<u8>>> {
+    let passphrase = Zeroizing::new(passphrase);
+    blocking(move || backup::open_file(&fs::read(path)?, &passphrase)).await
+}
+
+/// The projects in a backup, for choosing what to merge.
+#[tauri::command]
+pub async fn merge_candidates(
+    state: State<'_, AppState>,
+    path: String,
+    passphrase: String,
+) -> AppResult<Vec<Candidate>> {
+    let json = open_backup(path, passphrase).await?;
+    let conn = state.db();
+    let key = state.session().active_key()?;
+    merge::candidates(&conn, &backup::open_rows(&json, &key)?)
+}
+
+/// What merging the chosen projects would create. Changes nothing.
+#[tauri::command]
+pub async fn preview_merge(
+    state: State<'_, AppState>,
+    path: String,
+    passphrase: String,
+    projects: Vec<i64>,
+) -> AppResult<Vec<String>> {
+    let json = open_backup(path, passphrase).await?;
+    let conn = state.db();
+    let key = state.session().active_key()?;
+    merge::preview(&conn, backup::open_rows(&json, &key)?, &projects)
+}
+
+/// Writes a snapshot of the vault, then merges the chosen projects in one change.
+#[tauri::command]
+pub async fn apply_merge(
+    state: State<'_, AppState>,
+    path: String,
+    passphrase: String,
+    projects: Vec<i64>,
+) -> AppResult<Vec<String>> {
+    let json = open_backup(path, passphrase).await?;
+    let conn = state.db();
+    let key = {
+        let mut session = state.session();
+        session.require_unlocked()?;
+        session.active_key()?
+    };
+    backup::snapshot(&conn, &key, "before merge")?;
+    merge::apply(&conn, backup::open_rows(&json, &key)?, &projects)
 }
