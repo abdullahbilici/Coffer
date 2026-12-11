@@ -63,7 +63,8 @@ pub fn catalog() -> Vec<Spec> {
 fn catalog_for(values: bool) -> Vec<Spec> {
     let project = json!({
         "type": "string",
-        "description": "Project name or id. \"personal\" means payments and todos without a project.",
+        "description": "Project name or id. \"none\" (or \"personal\", \"general\") means payments \
+    and todos without a project, unless a project has that name.",
     });
     let tool = |name, description, properties: Value, required: &[&str]| Spec {
         name,
@@ -209,7 +210,7 @@ impl Vault {
 
     fn project_name(&self, id: Option<i64>) -> &str {
         id.and_then(|id| self.projects.iter().find(|p| p.id == id))
-            .map_or("Personal", |p| p.name.as_str())
+            .map_or("No project", |p| p.name.as_str())
     }
 
     /// `Infra/AWS`, or empty at the project root.
@@ -262,13 +263,10 @@ impl Vault {
     }
 
     /// A project by id or name: exact first, then a unique partial match. `Ok(None)` means
-    /// personal (no project).
+    /// no project: "none", "personal" or "general", unless a project has that very name.
     fn find_project(&self, text: &str) -> AppResult<Option<&ProjectSummary>> {
         let text = text.trim().trim_start_matches('#');
         let lower = text.to_lowercase();
-        if matches!(lower.as_str(), "personal" | "none" | "general") {
-            return Ok(None);
-        }
         if let Ok(id) = text.parse::<i64>()
             && let Some(project) = self.projects.iter().find(|p| p.id == id)
         {
@@ -280,6 +278,9 @@ impl Vault {
             .find(|p| p.name.to_lowercase() == lower)
         {
             return Ok(Some(project));
+        }
+        if matches!(lower.as_str(), "personal" | "none" | "general") {
+            return Ok(None);
         }
         let partial: Vec<&ProjectSummary> = self
             .projects
@@ -355,7 +356,9 @@ impl Tools<'_> {
     fn get_project(&self, conn: &Connection, args: &Value) -> AppResult<String> {
         let v = &self.vault;
         let Some(summary) = v.find_project(str_arg(args, "project")?)? else {
-            return Ok("Personal is not a project; use list_todos or list_payments.".to_string());
+            return Ok(
+                "That means no project; use list_todos or list_payments for those.".to_string(),
+            );
         };
         let project = projects::get(conn, summary.id)?;
         let mut out = format!("project {}: {}", project.id, project.name);
@@ -1011,7 +1014,7 @@ mod tests {
         assert!(!acme.contains("Spotify"));
         let all = call(&conn, "project_spend", json!({}));
         assert!(
-            all.contains("Personal:") && all.ends_with("23.48 EUR + 1.00 USD"),
+            all.contains("No project:") && all.ends_with("23.48 EUR + 1.00 USD"),
             "{all}"
         );
         let range = call(
@@ -1060,5 +1063,31 @@ mod tests {
             assert!(!run(&conn, TODAY, name, &json!({})).starts_with("Error: Unknown"));
         }
         assert_eq!(names.len(), 8);
+    }
+
+    #[test]
+    fn a_project_named_personal_wins_over_the_no_project_keyword() {
+        let conn = vault();
+        let id = projects::insert(&conn, "Personal", "Home lab", 0).unwrap();
+        let rent = PaymentRecord {
+            project_id: Some(id),
+            name: "Rent",
+            currency: "TRY",
+            cycle: "monthly",
+            start_date: "2026-01-01",
+            cancel_date: None,
+        };
+        payments::insert(&conn, &rent, 100_000, 0).unwrap();
+
+        let project = call(&conn, "get_project", json!({ "project": "Personal" }));
+        assert!(
+            project.starts_with(&format!("project {id}: Personal")),
+            "{project}"
+        );
+        let own = call(&conn, "list_payments", json!({ "project": "personal" }));
+        assert!(own.contains("Rent") && !own.contains("Spotify"), "{own}");
+        // The no-project bucket stays reachable by its other names.
+        let none = call(&conn, "list_payments", json!({ "project": "none" }));
+        assert!(none.contains("Spotify") && !none.contains("Rent"), "{none}");
     }
 }
