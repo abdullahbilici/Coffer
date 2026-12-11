@@ -71,6 +71,9 @@ pub const FILE_EXTENSION: &str = "coffer";
 /// Automatic backups wait until changes have settled this long (a drag-and-drop burst, or a
 /// command between its unlock check and its write).
 const AUTO_DELAY: Duration = Duration::from_secs(2);
+/// After a failed automatic backup (folder gone, disk full), the worker waits this long before
+/// it tries the pending changes again.
+const RETRY_DELAY: Duration = Duration::from_secs(60);
 
 /// Backups are written one at a time: "Back up now", a flush on lock and the worker may
 /// otherwise write the same day's file at once.
@@ -661,7 +664,11 @@ pub fn run(app: &AppHandle, trigger: Trigger) -> AppResult<()> {
         .and_then(|key| seal_file(&json, &key))
         .and_then(|file| write_file(Path::new(&dir), &file_name(None), &file));
     drop(json);
-
+    // Unwritten changes stay pending: the worker retries them after `RETRY_DELAY`, a flush in
+    // the next unlock window.
+    if result.is_err() && trigger != Trigger::Manual {
+        state.session().mark_changed();
+    }
     let outcome = match &result {
         Ok(_) => Ok(now_millis()),
         Err(e) => Err(e.to_string()),
@@ -722,7 +729,9 @@ pub fn spawn_worker(app: AppHandle) {
         loop {
             thread::sleep(AUTO_DELAY);
             // Failures are recorded in the settings and shown in the Backup section.
-            let _ = run(&app, Trigger::Auto);
+            if run(&app, Trigger::Auto).is_err() {
+                thread::sleep(RETRY_DELAY);
+            }
         }
     });
 }
