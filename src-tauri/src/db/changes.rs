@@ -419,6 +419,59 @@ pub fn get(conn: &Connection, id: i64) -> AppResult<Logged> {
     )?)
 }
 
+/// The sealed bytes a snapshot holds in `nonce` and `ciphertext`-like columns, if set.
+fn sealed_in(snap: &Value, nonce: &str, ciphertext: &str) -> Option<super::SecureBody> {
+    Some(super::SecureBody {
+        nonce: unhex(snap[nonce]["hex"].as_str()?).ok()?,
+        ciphertext: unhex(snap[ciphertext]["hex"].as_str()?).ok()?,
+    })
+}
+
+/// A secret record's sealed value as the log last saw it: for a record that is gone (its note
+/// deleted, say) but still shown in a change.
+pub fn logged_secret(conn: &Connection, id: i64) -> AppResult<Option<super::SecureBody>> {
+    let mut stmt = conn.prepare(
+        "SELECT before, after FROM mcp_change_rows WHERE kind = 'secret' AND row_id = ?1
+         ORDER BY change_id DESC",
+    )?;
+    let found: Vec<(Option<String>, Option<String>)> = stmt
+        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (before, after) in found {
+        for text in [after, before].into_iter().flatten() {
+            let snap: Value = serde_json::from_str(&text)
+                .map_err(|_| AppError::Invalid("Damaged change log".into()))?;
+            if let Some(sealed) = sealed_in(&snap, "nonce", "ciphertext") {
+                return Ok(Some(sealed));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The sealed list an old (positional) text held in `change`, for its `[n12.0]` handles.
+pub fn logged_list(
+    conn: &Connection,
+    change: i64,
+    kind: Kind,
+    id: i64,
+) -> AppResult<Option<super::SecureBody>> {
+    let (nonce, ciphertext) = match kind {
+        Kind::Project => ("readme_nonce", "readme_ciphertext"),
+        _ => ("nonce", "ciphertext"),
+    };
+    for row in rows(conn, change)? {
+        if row.kind == kind && row.id == id {
+            for snap in [&row.before, &row.after].into_iter().flatten() {
+                if let Some(sealed) = sealed_in(snap, nonce, ciphertext) {
+                    return Ok(Some(sealed));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub fn rows(conn: &Connection, change: i64) -> AppResult<Vec<Row>> {
     let mut stmt = conn.prepare(
         "SELECT kind, row_id, before, after FROM mcp_change_rows WHERE change_id = ?1
@@ -655,6 +708,10 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM secrets", [], |r| r.get(0))
             .unwrap();
         assert_eq!(secrets_left, 0);
+        // The deleted note's secret is still in the log, sealed.
+        let logged = logged_secret(&conn, 1).unwrap().unwrap();
+        assert_eq!(logged.ciphertext, vec![2; 20]);
+        assert_eq!(logged_secret(&conn, 99).unwrap(), None);
 
         let undo_id = undo(&conn, change, false, "test", 11).unwrap();
         assert_eq!(state(&conn), before);

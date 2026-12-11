@@ -9,9 +9,10 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
 
+use super::sealing;
 use crate::{
     db::changes::{self, Kind, Logged, Row},
-    error::AppResult,
+    error::{AppError, AppResult},
     secrets,
     state::AppState,
     time::now_millis,
@@ -41,6 +42,47 @@ pub struct ChangeView {
     /// Something it touched changed since, so undoing it overwrites that.
     drifted: bool,
     entries: Vec<EntryView>,
+    /// Secrets it moved from one text to another.
+    secret_moves: Vec<SecretMove>,
+}
+
+/// `[s41]` moved from one text to another.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretMove {
+    handle: String,
+    from: TextRef,
+    to: TextRef,
+}
+
+/// A note, project overview or todo, by its id and title.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextRef {
+    kind: &'static str,
+    id: i64,
+    title: String,
+}
+
+/// One state of an entry: its name, where it is and its text.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapView {
+    title: String,
+    /// The project, then each folder down to where it is (a folder's own place excludes it).
+    place: Vec<PlaceStep>,
+    /// The readable text with secrets as handles (`[s41]`); `None` for no text or secure.
+    text: Option<String>,
+    secure: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceStep {
+    /// `project` or `folder`.
+    kind: &'static str,
+    id: i64,
+    name: String,
 }
 
 #[derive(Serialize)]
@@ -51,7 +93,11 @@ pub struct EntryView {
     title: String,
     /// `created`, `changed` or `removed`.
     state: &'static str,
+    before: Option<SnapView>,
+    after: Option<SnapView>,
+    /// Fields that changed besides the place and text, old → new.
     fields: Vec<FieldView>,
+    /// The text's line diff, when it changed.
     lines: Vec<LineView>,
 }
 
@@ -99,10 +145,30 @@ pub fn list_changes(state: State<AppState>) -> AppResult<Vec<ChangeView>> {
                 .filter(|r| r.kind != Kind::Secret)
                 .map(|r| entry(r, &names))
                 .collect();
+            let secret_moves = rows
+                .iter()
+                .filter(|r| r.kind == Kind::Secret)
+                .filter_map(|r| {
+                    let owner = |s: &Value| {
+                        Some((
+                            s["owner_kind"].as_str()?.to_string(),
+                            s["owner_id"].as_i64()?,
+                        ))
+                    };
+                    let from = owner(r.before.as_ref()?)?;
+                    let to = owner(r.after.as_ref()?)?;
+                    (from != to).then(|| SecretMove {
+                        handle: format!("s{}", r.id),
+                        from: names.text_ref(&from.0, from.1),
+                        to: names.text_ref(&to.0, to.1),
+                    })
+                })
+                .collect();
             Ok(ChangeView {
                 in_trash: in_trash(&logged),
                 drifted,
                 entries,
+                secret_moves,
                 logged,
             })
         })
@@ -115,6 +181,45 @@ pub fn undo_change(state: State<AppState>, id: i64, force: bool) -> AppResult<i6
     let conn = state.db();
     state.session().require_unlocked()?;
     changes::undo(&conn, id, force, APP, now_millis())
+}
+
+/// The value behind a handle a change shows (`s41`, or `n12.0` in an old text), for a masked
+/// chip the user unhides: from the vault, or from the change log for a secret since deleted.
+#[tauri::command]
+pub fn reveal_change_secret(
+    state: State<AppState>,
+    change: i64,
+    handle: String,
+) -> AppResult<String> {
+    let conn = state.db();
+    let key = state.session().active_key()?;
+    let handle = handle.trim_matches(['[', ']']);
+    let value = if let Some(id) = handle.strip_prefix('s').and_then(|n| n.parse::<i64>().ok()) {
+        let sealed = match crate::db::secrets::owner_of(&conn, id)? {
+            Some(_) => crate::db::secrets::get(&conn, id)?.1,
+            None => changes::logged_secret(&conn, id)?.ok_or(AppError::NotFound)?,
+        };
+        sealing::open_with(&key, &sealed)?
+    } else {
+        let (kind, rest) = match handle.chars().next() {
+            Some('n') => (Kind::Item, &handle[1..]),
+            Some('p') => (Kind::Project, &handle[1..]),
+            Some('t') => (Kind::Todo, &handle[1..]),
+            _ => {
+                return Err(AppError::Invalid(format!(
+                    "Invalid secret handle: {handle}"
+                )));
+            }
+        };
+        let (id, index) = rest
+            .split_once('.')
+            .and_then(|(id, i)| Some((id.parse::<i64>().ok()?, i.parse::<usize>().ok()?)))
+            .ok_or_else(|| AppError::Invalid(format!("Invalid secret handle: {handle}")))?;
+        let sealed = changes::logged_list(&conn, change, kind, id)?.ok_or(AppError::NotFound)?;
+        let values = sealing::open_spans(&key, &crate::db::secrets::Spans::Legacy(sealed))?;
+        zeroize::Zeroizing::new(values.get(index).cloned().ok_or(AppError::NotFound)?)
+    };
+    Ok(value.to_string())
 }
 
 /// Lets a change go: no undo for it, and what it deleted leaves the Trash for good.
@@ -151,6 +256,8 @@ pub fn clear_changes(state: State<AppState>) -> AppResult<()> {
 struct Names {
     projects: HashMap<i64, String>,
     folders: HashMap<i64, (String, Option<i64>)>,
+    items: HashMap<i64, String>,
+    todos: HashMap<i64, String>,
 }
 
 impl Names {
@@ -161,6 +268,12 @@ impl Names {
         }
         for f in crate::db::folders::list(conn)? {
             names.folders.insert(f.id, (f.name, f.parent_id));
+        }
+        for i in crate::db::items::list(conn)? {
+            names.items.insert(i.id, i.title);
+        }
+        for t in crate::db::todos::list(conn)? {
+            names.todos.insert(t.id, t.title);
         }
         Ok(names)
     }
@@ -176,6 +289,16 @@ impl Names {
                         .entry(row.id)
                         .or_insert_with(|| text(snap, "name"));
                 }
+                Kind::Item => {
+                    self.items
+                        .entry(row.id)
+                        .or_insert_with(|| text(snap, "title"));
+                }
+                Kind::Todo => {
+                    self.todos
+                        .entry(row.id)
+                        .or_insert_with(|| text(snap, "title"));
+                }
                 Kind::Folder => {
                     self.folders
                         .entry(row.id)
@@ -184,6 +307,48 @@ impl Names {
                 _ => {}
             }
         }
+    }
+
+    fn text_ref(&self, kind: &str, id: i64) -> TextRef {
+        let (kind, title) = match kind {
+            "item" => ("item", self.items.get(&id)),
+            "project" => ("project", self.projects.get(&id)),
+            _ => ("todo", self.todos.get(&id)),
+        };
+        TextRef {
+            kind,
+            id,
+            title: title.cloned().unwrap_or_else(|| format!("#{id}")),
+        }
+    }
+
+    /// The project and folders down to `folder`, as links.
+    fn steps(&self, project: Option<i64>, mut folder: Option<i64>) -> Vec<PlaceStep> {
+        let mut steps = Vec::new();
+        while let Some(id) = folder {
+            let Some((name, parent)) = self.folders.get(&id) else {
+                break;
+            };
+            steps.push(PlaceStep {
+                kind: "folder",
+                id,
+                name: name.clone(),
+            });
+            folder = *parent;
+        }
+        if let Some(id) = project {
+            steps.push(PlaceStep {
+                kind: "project",
+                id,
+                name: self
+                    .projects
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("#{id}")),
+            });
+        }
+        steps.reverse();
+        steps
     }
 
     fn place(&self, project: Option<i64>, mut folder: Option<i64>) -> String {
@@ -265,23 +430,11 @@ fn entry(row: &Row, names: &Names) -> EntryView {
             }
         };
         let name = |key: &'static str| move |s: &Value| s[key].as_str().map(str::to_string);
-        let place = |s: &Value| {
-            let project = s["project_id"].as_i64();
-            let folder = match row.kind {
-                Kind::Folder => s["parent_id"].as_i64(),
-                _ => s["folder_id"].as_i64(),
-            };
-            Some(names.place(project, folder))
-        };
         match row.kind {
             Kind::Project => compare("Name", &name("name")),
-            Kind::Folder => {
-                compare("Name", &name("name"));
-                compare("Location", &place);
-            }
+            Kind::Folder => compare("Name", &name("name")),
             Kind::Item => {
                 compare("Title", &name("title"));
-                compare("Location", &place);
                 compare("Tags", &|s: &Value| {
                     let tags: Vec<&str> = s["tags"]
                         .as_array()
@@ -355,9 +508,24 @@ fn entry(row: &Row, names: &Names) -> EntryView {
             });
         }
     }
+    let view = |s: &Value| SnapView {
+        title: match &s[title_key] {
+            Value::String(t) => t.clone(),
+            other => other.to_string(),
+        },
+        place: match row.kind {
+            Kind::Project => Vec::new(),
+            Kind::Folder => names.steps(s["project_id"].as_i64(), s["parent_id"].as_i64()),
+            _ => names.steps(s["project_id"].as_i64(), s["folder_id"].as_i64()),
+        },
+        text: shown(row.kind, row.id, s),
+        secure: s["secure"].as_i64() == Some(1),
+    };
     EntryView {
         kind,
         id: row.id,
+        before: row.before.as_ref().map(view),
+        after: row.after.as_ref().map(view),
         title: match &snap[title_key] {
             Value::String(s) => s.clone(),
             other => other.to_string(),

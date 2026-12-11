@@ -139,6 +139,7 @@ pub fn run() {
             vault::check_vault,
             changes::list_changes,
             changes::undo_change,
+            changes::reveal_change_secret,
             changes::forget_change,
             changes::empty_trash,
             changes::clear_changes,
