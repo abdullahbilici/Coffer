@@ -62,6 +62,7 @@
 }
 
 .tag.danger {
+  color: var(--color-danger);
   background: var(--color-danger-soft);
 }
 
@@ -70,19 +71,10 @@
   color: var(--color-text-tertiary);
 }
 
-.notes {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.notice {
   margin: 0;
-  padding: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  list-style: none;
-}
-
-.danger {
-  color: var(--color-danger);
 }
 
 .kept {

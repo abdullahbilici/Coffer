@@ -3,12 +3,7 @@ import type { Copy, Run } from "../../app/actions";
 import { useNow } from "../../hooks/useNow";
 import type { Session } from "../../hooks/useSession";
 import { api, type BackupSettings, type MaskedPreview } from "../../lib/api";
-import {
-  chooseBackupFile,
-  chooseFolder,
-  chooseMaskedExport,
-  chooseMaskedFile,
-} from "../../lib/dialogs";
+import { chooseBackupFile, chooseFolder } from "../../lib/dialogs";
 import { displayPath } from "../../lib/paths";
 import { formatAgo } from "../../lib/time";
 import { Button } from "../ui/Button";
@@ -54,15 +49,15 @@ export function BackupSection(props: Props) {
 
   const exportMasked = () =>
     run(async () => {
-      const path = await chooseMaskedExport();
-      if (!path) return;
-      await session.withUnlock(() => api.exportMasked(path));
+      const dir = await chooseFolder(null);
+      if (!dir) return;
+      await session.withUnlock(() => api.exportMasked(dir));
       setExported(true);
     });
 
   const importMasked = () =>
     run(async () => {
-      const path = await chooseMaskedFile();
+      const path = await chooseFolder(null);
       if (!path) return;
       const preview = await session.withUnlock(() => api.previewMaskedImport(path));
       setImporting({ path, preview });

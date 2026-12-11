@@ -9,7 +9,7 @@ import { Button } from "../ui/Button";
 import settings from "./Settings.module.css";
 import styles from "./MaskedImport.module.css";
 
-/** Second-click label when an import deletes notes or drops secrets. */
+/** Second-click label when an import deletes notes or folders. */
 const CONFIRM_IMPORT = "Confirm import";
 
 /** Past this many, left-out entries start folded. */
@@ -43,10 +43,7 @@ export function MaskedImport({ path, preview, session, run, onApplied, onCancel 
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [keptOpen, setKeptOpen] = useState(false);
-  const destructive =
-    preview.droppedSecrets > 0 ||
-    preview.lostNotes > 0 ||
-    preview.changes.some((c) => c.actions.includes("delete"));
+  const destructive = preview.changes.some((c) => c.actions.includes("delete"));
   const kept = keptOpen ? preview.kept : preview.kept.slice(0, KEPT_SHOWN);
 
   const apply = () =>
@@ -77,17 +74,7 @@ export function MaskedImport({ path, preview, session, run, onApplied, onCancel 
           ))}
         </ul>
       )}
-      {(preview.vaultChanged || preview.lostNotes > 0 || preview.droppedSecrets > 0) && (
-        <ul className={styles.notes}>
-          {preview.vaultChanged && <li>Vault changed since export</li>}
-          {preview.lostNotes > 0 && (
-            <li className={styles.danger}>{count(preview.lostNotes, "note")} deleted inside</li>
-          )}
-          {preview.droppedSecrets > 0 && (
-            <li className={styles.danger}>{count(preview.droppedSecrets, "secret")} dropped</li>
-          )}
-        </ul>
-      )}
+      {preview.vaultChanged && <p className={styles.notice}>Vault changed since export</p>}
       {preview.kept.length > 0 && (
         <div className={styles.kept}>
           <span className={settings.fieldLabel}>Not in file</span>
@@ -141,5 +128,3 @@ function ChangeRow({ change }: { change: MaskedChange }) {
     </li>
   );
 }
-
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
