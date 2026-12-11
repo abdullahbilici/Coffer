@@ -5,5 +5,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
         std::process::exit(coffer_lib::serve_mcp());
     }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--dev-export-backup") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(coffer_lib::dev_export_backup(&args));
+    }
     coffer_lib::run()
 }
