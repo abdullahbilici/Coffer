@@ -48,20 +48,24 @@
   padding: 0 6px 0 4px;
   border: 1px dashed var(--color-border-strong);
   border-radius: var(--radius-sm);
-  color: var(--color-text-tertiary);
+  /* Readable like any label: the dashed frame alone says it's empty. */
+  color: var(--color-text-secondary);
   line-height: 1.45;
   vertical-align: baseline;
 }
 
 .emptyButton {
+  background: transparent;
   font-family: inherit;
   transition:
+    background var(--duration-fast) var(--ease-out),
     border-color var(--duration-fast) var(--ease-out),
     color var(--duration-fast) var(--ease-out);
 }
 
 .emptyButton:hover {
   border-color: var(--color-accent);
+  background: var(--color-accent-soft);
   color: var(--color-accent);
 }
 
