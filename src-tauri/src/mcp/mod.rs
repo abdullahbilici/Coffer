@@ -233,7 +233,12 @@ impl Server {
                 Ok(json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
-                    "serverInfo": { "name": "coffer", "version": env!("CARGO_PKG_VERSION") },
+                    "serverInfo": {
+                        "name": "coffer",
+                        "title": "Coffer",
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "icons": icons(),
+                    },
                     "instructions": INSTRUCTIONS,
                 }))
             }
@@ -346,6 +351,39 @@ impl Server {
             }
         }
     }
+}
+
+/// Coffer's logo for clients to show. `title` came with protocol 2025-06-18 and `icons` with
+/// 2025-11-25; clients speaking an older version ignore both.
+fn icons() -> Value {
+    const PNG: &[u8] = include_bytes!("../../icons/128x128.png");
+    const SVG: &[u8] = include_bytes!("../../../src/assets/logo.svg");
+    json!([
+        { "src": data_uri("image/png", PNG), "mimeType": "image/png", "sizes": ["128x128"] },
+        { "src": data_uri("image/svg+xml", SVG), "mimeType": "image/svg+xml", "sizes": ["any"] },
+    ])
+}
+
+/// `data:<mime>;base64,…`.
+fn data_uri(mime: &str, bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = format!("data:{mime};base64,");
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// The file the server counts its calls in (see `usage`).
@@ -591,6 +629,23 @@ mod tests {
         let init = &responses[0]["result"];
         assert_eq!(init["protocolVersion"], "2025-06-18");
         assert_eq!(init["serverInfo"]["name"], "coffer");
+        assert_eq!(init["serverInfo"]["title"], "Coffer");
+        let icons = init["serverInfo"]["icons"].as_array().unwrap();
+        assert_eq!(icons.len(), 2);
+        assert_eq!(icons[0]["mimeType"], "image/png");
+        assert_eq!(icons[0]["sizes"], json!(["128x128"]));
+        assert!(
+            icons[0]["src"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,iVBORw0KGgo")
+        );
+        assert!(
+            icons[1]["src"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/svg+xml;base64,PHN2Zy")
+        );
         let tools = responses[1]["result"]["tools"].as_array().unwrap();
         let read_only = |t: &&Value| t["annotations"]["readOnlyHint"] == true;
         assert_eq!(tools.iter().filter(read_only).count(), 6);
@@ -835,5 +890,21 @@ mod tests {
     fn identifier_matches_the_app() {
         let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
         assert_eq!(config["identifier"], IDENTIFIER);
+    }
+
+    #[test]
+    fn base64_pads_like_the_standard() {
+        for (bytes, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+        ] {
+            assert_eq!(
+                data_uri("t", bytes.as_bytes()),
+                format!("data:t;base64,{encoded}")
+            );
+        }
     }
 }
