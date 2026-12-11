@@ -60,6 +60,29 @@ export type Settings = {
   captureShortcut: string | null;
 };
 
+/** Mirrors `masked::Entry`: one project, folder or note a masked import changes. */
+export type MaskedChange = {
+  kind: "project" | "folder" | "note";
+  actions: ("new" | "move" | "rename" | "edit" | "delete")[];
+  /** Where it ends up, e.g. `Acme / Infra / Stripe`. */
+  path: string;
+  /** Where it was, when it moves or is renamed. */
+  from: string | null;
+};
+
+/** Mirrors `masked::Preview`. */
+export type MaskedPreview = {
+  token: string;
+  changes: MaskedChange[];
+  /** Left out of the file; they stay as they are. */
+  kept: string[];
+  /** Left-out notes that go with a deleted folder or project. */
+  lostNotes: number;
+  /** Secrets nothing holds once applied. */
+  droppedSecrets: number;
+  vaultChanged: boolean;
+};
+
 export type Conversation = {
   id: number;
   title: string;
@@ -300,6 +323,12 @@ export const api = {
     apiKey: string | null,
     keepAliveSecs: number | null,
   ) => invoke<Settings>("save_assistant_settings", { url, model, context, apiKey, keepAliveSecs }),
+  /** The vault with every secret as a placeholder, written to `path`. */
+  exportMasked: (path: string) => invoke<void>("export_masked", { path }),
+  previewMaskedImport: (path: string) => invoke<MaskedPreview>("preview_masked_import", { path }),
+  /** Applies the import previewed as `token`, after a backup snapshot. */
+  applyMaskedImport: (path: string, token: string) =>
+    invoke<void>("apply_masked_import", { path, token }),
   setAssistantEnabled: (on: boolean) => invoke<Settings>("set_assistant_enabled", { on }),
   /** Loads the model in the background if it isn't loaded yet; resolves at once. */
   warmUpAssistant: () => invoke<void>("warm_up_assistant"),

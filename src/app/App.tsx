@@ -143,6 +143,11 @@ export function App() {
     return () => void unlisten.then((stop) => stop());
   }, []);
 
+  const imported = useCallback(async () => {
+    await reload();
+    showToast("Import applied", "success");
+  }, [reload, showToast]);
+
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   if (!session.entered) {
@@ -299,6 +304,7 @@ export function App() {
           appearance={appearance}
           onAppearanceChange={setAppearance}
           onRestored={restored}
+          onImported={imported}
           onAssistantChange={setAssistantOn}
           onClose={closeSettings}
         />

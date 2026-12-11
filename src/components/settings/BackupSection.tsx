@@ -2,12 +2,18 @@ import { useState } from "react";
 import type { Copy, Run } from "../../app/actions";
 import { useNow } from "../../hooks/useNow";
 import type { Session } from "../../hooks/useSession";
-import { api, type BackupSettings } from "../../lib/api";
-import { chooseBackupFile, chooseFolder } from "../../lib/dialogs";
+import { api, type BackupSettings, type MaskedPreview } from "../../lib/api";
+import {
+  chooseBackupFile,
+  chooseFolder,
+  chooseMaskedExport,
+  chooseMaskedFile,
+} from "../../lib/dialogs";
 import { displayPath } from "../../lib/paths";
 import { formatAgo } from "../../lib/time";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
+import { MaskedImport } from "./MaskedImport";
 import { PassphraseForm } from "./PassphraseForm";
 import { RestoreForm } from "./RestoreForm";
 import { SettingRow } from "./SettingRow";
@@ -20,11 +26,16 @@ type Props = {
   run: Run;
   onCopy: Copy;
   onRestored: () => Promise<void>;
+  /** After a masked import changed the vault. */
+  onImported: () => Promise<void>;
 };
 
-export function BackupSection({ backup, onChange, session, run, onCopy, onRestored }: Props) {
+export function BackupSection(props: Props) {
+  const { backup, onChange, session, run, onCopy, onRestored, onImported } = props;
   const [changing, setChanging] = useState(false);
   const [restorePath, setRestorePath] = useState<string | null>(null);
+  const [exported, setExported] = useState(false);
+  const [importing, setImporting] = useState<{ path: string; preview: MaskedPreview } | null>(null);
 
   const change = (action: () => Promise<{ backup: BackupSettings }>) =>
     run(async () => onChange((await session.withUnlock(action)).backup));
@@ -39,6 +50,22 @@ export function BackupSection({ backup, onChange, session, run, onCopy, onRestor
     run(async () => {
       const path = await chooseBackupFile();
       if (path) setRestorePath(path);
+    });
+
+  const exportMasked = () =>
+    run(async () => {
+      const path = await chooseMaskedExport();
+      if (!path) return;
+      await session.withUnlock(() => api.exportMasked(path));
+      setExported(true);
+    });
+
+  const importMasked = () =>
+    run(async () => {
+      const path = await chooseMaskedFile();
+      if (!path) return;
+      const preview = await session.withUnlock(() => api.previewMaskedImport(path));
+      setImporting({ path, preview });
     });
 
   const restore = (
@@ -97,6 +124,29 @@ export function BackupSection({ backup, onChange, session, run, onCopy, onRestor
           Choose…
         </Button>
       </SettingRow>
+      <SettingRow label="Masked copy">
+        {exported && <span className={styles.value}>Exported</span>}
+        <Button size="sm" onClick={exportMasked}>
+          Export…
+        </Button>
+        <Button size="sm" onClick={importMasked}>
+          Import…
+        </Button>
+      </SettingRow>
+      {importing && (
+        <MaskedImport
+          key={importing.preview.token}
+          path={importing.path}
+          preview={importing.preview}
+          session={session}
+          run={run}
+          onApplied={async () => {
+            setImporting(null);
+            await onImported();
+          }}
+          onCancel={() => setImporting(null)}
+        />
+      )}
       <SettingRow label="Passphrase">
         <Button size="sm" disabled={changing} onClick={() => setChanging(true)}>
           Change…

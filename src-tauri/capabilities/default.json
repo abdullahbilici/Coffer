@@ -10,6 +10,7 @@
     "core:window:allow-start-dragging",
     "core:app:allow-set-app-theme",
     "dialog:allow-open",
+    "dialog:allow-save",
     "opener:default"
   ]
 }

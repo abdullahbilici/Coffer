@@ -36,6 +36,8 @@ type Props = {
   onAppearanceChange: (appearance: Appearance) => void;
   /** After a restore replaced the vault. */
   onRestored: () => Promise<void>;
+  /** After a masked import changed the vault. */
+  onImported: () => Promise<void>;
   /** The assistant was switched on or off. */
   onAssistantChange: (enabled: boolean) => void;
   onClose: () => void;
@@ -106,6 +108,7 @@ export function SettingsModal(props: Props) {
                 run={run}
                 onCopy={props.onCopy}
                 onRestored={props.onRestored}
+                onImported={props.onImported}
               />
             )}
             {section === "assistant" && settings && (
