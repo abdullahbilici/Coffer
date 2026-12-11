@@ -91,7 +91,6 @@ export function PassphraseForm({ dir: currentDir, run, onCopy, onDone, onCancel 
           className={styles.mono}
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
-          onPaste={(e) => e.preventDefault()}
         />
       </label>
       {setup && (
