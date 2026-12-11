@@ -14,7 +14,10 @@ use super::inputs;
 use crate::{
     commands::sealing::{open_spans, open_with},
     crypto::VaultKey,
-    db::{items, projects, todos},
+    db::{
+        items::{self, Encrypted},
+        projects, secrets as stored, todos,
+    },
     error::{AppError, AppResult},
     secrets,
 };
@@ -24,6 +27,8 @@ pub enum Source {
     Note,
     Overview,
     Todo,
+    /// One stored secret, wherever it lives (`[s41]`): stable while it moves between texts.
+    Secret,
 }
 
 impl Source {
@@ -32,6 +37,7 @@ impl Source {
             Self::Note => 'n',
             Self::Overview => 'p',
             Self::Todo => 't',
+            Self::Secret => 's',
         }
     }
 }
@@ -68,6 +74,7 @@ impl Handle {
             Some('n') => Source::Note,
             Some('p') => Source::Overview,
             Some('t') => Source::Todo,
+            Some('s') => Source::Secret,
             _ => return Err(invalid()),
         };
         let rest = chars.as_str();
@@ -76,7 +83,9 @@ impl Handle {
             None => (rest, None),
         };
         let id = id.parse::<u32>().map_err(|_| invalid())?.into();
-        if index.is_none() && source != Source::Note {
+        if (index.is_none() && !matches!(source, Source::Note | Source::Secret))
+            || (index.is_some() && source == Source::Secret)
+        {
             return Err(invalid());
         }
         Ok(Self { source, id, index })
@@ -86,10 +95,10 @@ impl Handle {
 /// The value behind a handle. Only the user sees it, or a draft they apply copies it.
 pub fn reveal(conn: &Connection, key: &VaultKey, handle: Handle) -> AppResult<Zeroizing<String>> {
     let sealed = match handle.source {
-        Source::Note => {
-            let encrypted = items::encrypted(conn, handle.id)?;
-            if encrypted.template.is_none() {
-                let body = open_with(key, None, &encrypted.sealed)?;
+        Source::Secret => return open_with(key, &stored::get(conn, handle.id)?.1),
+        Source::Note => match items::encrypted(conn, handle.id)? {
+            Encrypted::Secure(sealed) => {
+                let body = open_with(key, &sealed)?;
                 return match handle.index {
                     None => Ok(body),
                     Some(index) => inputs::note_values(handle.id, &body)
@@ -99,8 +108,8 @@ pub fn reveal(conn: &Connection, key: &VaultKey, handle: Handle) -> AppResult<Ze
                         .ok_or(AppError::NotFound),
                 };
             }
-            encrypted.sealed
-        }
+            Encrypted::Inline { spans, .. } => spans,
+        },
         Source::Overview => projects::readme_secrets(conn, handle.id)?.1,
         Source::Todo => todos::description_secrets(conn, handle.id)?.1,
     };
@@ -138,11 +147,13 @@ mod tests {
 
     #[test]
     fn parses_what_it_prints() {
-        for text in ["[n12.0]", "[p3.1]", "[t4.0]", "[n7]"] {
+        for text in ["[n12.0]", "[p3.1]", "[t4.0]", "[n7]", "[s41]"] {
             assert_eq!(Handle::parse(text).unwrap().to_string(), text);
         }
         assert_eq!(Handle::parse(" n12.3 ").unwrap().index, Some(3));
-        for bad in ["[x1.0]", "[n]", "[n1.]", "[p3]", "[n-1.0]", "n1.0.0", ""] {
+        for bad in [
+            "[x1.0]", "[n]", "[n1.]", "[p3]", "[n-1.0]", "n1.0.0", "[s4.1]", "",
+        ] {
             assert!(Handle::parse(bad).is_err(), "{bad}");
         }
     }

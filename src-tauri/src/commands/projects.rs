@@ -2,10 +2,14 @@ use tauri::State;
 
 use super::{
     required_name,
-    sealing::{open, seal_inline},
+    sealing::{open_inline, previous_spans, reseal_inline},
+    unchanged_since,
 };
 use crate::{
-    db::projects::{self, Project},
+    db::{
+        projects::{self, Project},
+        secrets::Owner,
+    },
     error::AppResult,
     state::AppState,
     time::now_millis,
@@ -34,10 +38,17 @@ pub fn rename_project(state: State<AppState>, id: i64, name: String) -> AppResul
 }
 
 #[tauri::command]
-pub fn update_project_readme(state: State<AppState>, id: i64, readme: String) -> AppResult<()> {
+pub fn update_project_readme(
+    state: State<AppState>,
+    id: i64,
+    readme: String,
+    expected_updated_at: Option<i64>,
+) -> AppResult<()> {
     state.session().require_unlocked()?;
     let conn = state.db();
-    match seal_inline(&state, &readme)? {
+    unchanged_since(&conn, "projects", id, expected_updated_at)?;
+    let previous = previous_spans(&conn, Owner::Project(id))?;
+    match reseal_inline(&state, &readme, previous.as_ref())? {
         Some((template, secrets)) => {
             projects::update_readme(&conn, id, &template, Some(&secrets), now_millis())
         }
@@ -48,8 +59,8 @@ pub fn update_project_readme(state: State<AppState>, id: i64, readme: String) ->
 #[tauri::command]
 pub fn reveal_project_readme(state: State<AppState>, id: i64) -> AppResult<String> {
     state.session().require_entered()?;
-    let (template, sealed) = projects::readme_secrets(&state.db(), id)?;
-    open(&state, Some(&template), &sealed)
+    let (template, spans) = projects::readme_secrets(&state.db(), id)?;
+    open_inline(&state, &template, &spans)
 }
 
 #[tauri::command]

@@ -49,6 +49,7 @@ export function TodoEditor({ todoId, projectId, tree, session, run, actions, onC
         title: todo.title,
         description,
         dueDate: todo.dueDate,
+        expectedUpdatedAt: todo.updatedAt,
       });
     });
   };
@@ -162,5 +163,13 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function emptyTodo(projectId: number | null): SaveTodoInput {
-  return { id: null, projectId, itemId: null, title: "", description: "", dueDate: null };
+  return {
+    id: null,
+    projectId,
+    itemId: null,
+    title: "",
+    description: "",
+    dueDate: null,
+    expectedUpdatedAt: null,
+  };
 }

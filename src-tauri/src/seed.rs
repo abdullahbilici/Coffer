@@ -13,7 +13,6 @@ use crate::{
         todos::{self, TodoRecord},
     },
     error::AppResult,
-    secrets,
     time::now_millis,
 };
 
@@ -668,14 +667,7 @@ fn seed(conn: &Connection, key: &VaultKey) -> AppResult<()> {
         let (nonce, ciphertext) = crypto::encrypt(key, plaintext)?;
         Ok(SecureBody { nonce, ciphertext })
     };
-    let seal_inline = |text: &str| -> AppResult<Option<(String, SecureBody)>> {
-        let (template, spans) = secrets::extract(text);
-        if spans.is_empty() {
-            return Ok(None);
-        }
-        let json = serde_json::to_string(&spans).expect("a list of strings always serializes");
-        Ok(Some((template, seal(&json)?)))
-    };
+    let seal_inline = |text: &str| crate::commands::sealing::seal_inline_with(key, text);
 
     let now = now_millis();
     for project in PROJECTS {
@@ -819,8 +811,7 @@ mod tests {
 
         let login = all.iter().find(|i| i.title == "AWS console").unwrap();
         let encrypted = items::encrypted(&conn, login.id).unwrap();
-        let spans =
-            crypto::decrypt(&key, &encrypted.sealed.nonce, &encrypted.sealed.ciphertext).unwrap();
+        let spans = crate::commands::sealing::open_encrypted(&key, &encrypted).unwrap();
         assert!(spans.contains("Tr0ub4dor&3-demo"));
 
         let todos = todos::list(&conn).unwrap();

@@ -35,7 +35,7 @@ use super::{
     split_thinking, system_prompt,
 };
 use crate::{
-    commands::sealing::{open_with, seal_inline_with, seal_with},
+    commands::sealing::{open_encrypted, seal_inline_with, seal_with},
     crypto::VaultKey,
     db::{
         folders,
@@ -835,9 +835,7 @@ fn stored_fields(conn: &Connection) -> HashMap<String, Vec<Stored>> {
     for item in items::list(conn).unwrap() {
         let text = if item.has_secrets || item.secure {
             let e = items::encrypted(conn, item.id).unwrap();
-            open_with(&key(), e.template.as_deref(), &e.sealed)
-                .unwrap()
-                .to_string()
+            open_encrypted(&key(), &e).unwrap().to_string()
         } else {
             items::get(conn, item.id).unwrap().body.unwrap_or_default()
         };

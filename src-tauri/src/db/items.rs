@@ -4,7 +4,10 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 pub use super::SecureBody;
-use super::{Change, expect_changed};
+use super::{
+    Change, expect_changed,
+    secrets::{self as stored, Owner, Spans},
+};
 use crate::{error::AppResult, secrets};
 
 #[derive(Serialize)]
@@ -28,26 +31,25 @@ pub struct ItemSummary {
 pub struct Item {
     #[serde(flatten)]
     pub summary: ItemSummary,
-    /// `None` for secure items. For items with inline secrets this is the template with
-    /// `` `!0!` ``-style markers; the full text goes through `reveal_item`.
+    /// `None` for secure items. For items with inline secrets this is the positional template
+    /// (`` `!0!` ``, `` `!1!` ``, …); the full text goes through `reveal_item`.
     pub body: Option<String>,
 }
 
 pub enum Body {
     Plain(String),
     Secure(SecureBody),
-    /// Readable template plus the encrypted list of its secret spans.
+    /// Readable positional template plus its sealed secrets.
     Inline {
         template: String,
-        secrets: SecureBody,
+        secrets: Spans,
     },
 }
 
 /// What `reveal_item` needs to rebuild the plaintext.
-pub struct Encrypted {
-    /// `Some` for inline secrets, `None` when the whole body is encrypted.
-    pub template: Option<String>,
-    pub sealed: SecureBody,
+pub enum Encrypted {
+    Secure(SecureBody),
+    Inline { template: String, spans: Spans },
 }
 
 pub struct ItemRecord<'a> {
@@ -59,8 +61,13 @@ pub struct ItemRecord<'a> {
 }
 
 /// Read by name in `to_summary`, so adding or reordering columns can't shift values.
-const SUMMARY_COLUMNS: &str = "id, project_id, folder_id, title, secure, updated_at, created_at,
-     secure = 0 AND ciphertext IS NOT NULL AS has_secrets";
+fn summary_columns() -> String {
+    format!(
+        "id, project_id, folder_id, title, secure, updated_at, created_at,
+         secure = 0 AND (ciphertext IS NOT NULL OR {}) AS has_secrets",
+        stored::exists_sql("item", "items.id")
+    )
+}
 
 fn to_summary(row: &rusqlite::Row) -> rusqlite::Result<ItemSummary> {
     Ok(ItemSummary {
@@ -79,7 +86,8 @@ fn to_summary(row: &rusqlite::Row) -> rusqlite::Result<ItemSummary> {
 pub fn list(conn: &Connection) -> AppResult<Vec<ItemSummary>> {
     let mut tags = all_tags(conn)?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT {SUMMARY_COLUMNS} FROM items ORDER BY title COLLATE NOCASE"
+        "SELECT {} FROM items ORDER BY title COLLATE NOCASE",
+        summary_columns()
     ))?;
     let rows = stmt.query_map([], to_summary)?;
     rows.map(|row| {
@@ -92,12 +100,18 @@ pub fn list(conn: &Connection) -> AppResult<Vec<ItemSummary>> {
 
 pub fn get(conn: &Connection, id: i64) -> AppResult<Item> {
     let (mut summary, body) = conn.query_row(
-        &format!("SELECT {SUMMARY_COLUMNS}, body FROM items WHERE id = ?1"),
+        &format!(
+            "SELECT {}, body FROM items WHERE id = ?1",
+            summary_columns()
+        ),
         [id],
         |row| Ok((to_summary(row)?, row.get::<_, Option<String>>("body")?)),
     )?;
     summary.tags = tags_of(conn, id)?;
-    let body = if summary.secure { None } else { body };
+    let body = match body {
+        Some(_) if summary.secure => None,
+        body => body.map(|body| stored::positional_text(&body)),
+    };
     Ok(Item { summary, body })
 }
 
@@ -105,79 +119,80 @@ pub fn summary(conn: &Connection, id: i64) -> AppResult<ItemSummary> {
     Ok(get(conn, id)?.summary)
 }
 
+/// A note's sealed content: a secure body, or a template with its secrets. `NotFound` for a
+/// note without secrets.
 pub fn encrypted(conn: &Connection, id: i64) -> AppResult<Encrypted> {
-    Ok(conn.query_row(
-        "SELECT secure, body, nonce, ciphertext FROM items WHERE id = ?1 AND ciphertext IS NOT NULL",
-        [id],
-        |row| {
-            let secure: bool = row.get("secure")?;
-            Ok(Encrypted {
-                template: if secure { None } else { row.get("body")? },
-                sealed: SecureBody {
+    let secure: bool = conn.query_row("SELECT secure FROM items WHERE id = ?1", [id], |row| {
+        row.get("secure")
+    })?;
+    if secure {
+        return Ok(Encrypted::Secure(conn.query_row(
+            "SELECT nonce, ciphertext FROM items WHERE id = ?1",
+            [id],
+            |row| {
+                Ok(SecureBody {
                     nonce: row.get("nonce")?,
                     ciphertext: row.get("ciphertext")?,
-                },
-            })
-        },
-    )?)
+                })
+            },
+        )?));
+    }
+    match stored::load(conn, Owner::Item(id))? {
+        (template, Some(spans)) => Ok(Encrypted::Inline { template, spans }),
+        (_, None) => Err(crate::error::AppError::NotFound),
+    }
 }
 
-/// (secure, body, nonce, ciphertext)
-type BodyColumns<'a> = (bool, Option<&'a str>, Option<&'a [u8]>, Option<&'a [u8]>);
-
-pub(super) fn body_columns(body: &Body) -> BodyColumns<'_> {
+/// Writes a note's body: the secure columns, or its text and secret records.
+pub(super) fn store_body(conn: &Connection, id: i64, body: &Body, now: i64) -> AppResult<()> {
+    let owner = Owner::Item(id);
+    let (secure, nonce, ciphertext) = match body {
+        Body::Secure(s) => (true, Some(&s.nonce), Some(&s.ciphertext)),
+        _ => (false, None, None),
+    };
+    conn.execute(
+        "UPDATE items SET secure = ?2, body = ?3, nonce = ?4, ciphertext = ?5 WHERE id = ?1",
+        params![id, secure, (!secure).then_some(""), nonce, ciphertext],
+    )?;
     match body {
-        Body::Plain(text) => (false, Some(text.as_str()), None, None),
-        Body::Secure(s) => (true, None, Some(&s.nonce), Some(&s.ciphertext)),
-        Body::Inline { template, secrets } => (
-            false,
-            Some(template.as_str()),
-            Some(&secrets.nonce),
-            Some(&secrets.ciphertext),
-        ),
+        Body::Secure(_) => stored::write(conn, owner, "", None, now).map(|_| ()),
+        Body::Plain(text) => stored::store(conn, owner, text, None, now),
+        Body::Inline { template, secrets } => {
+            stored::store(conn, owner, template, Some(secrets), now)
+        }
     }
 }
 
 pub fn insert(conn: &Connection, record: &ItemRecord, now: i64) -> AppResult<i64> {
-    let (secure, text, nonce, ciphertext) = body_columns(record.body);
     let tx = Change::begin(conn)?;
     tx.execute(
-        "INSERT INTO items (project_id, folder_id, title, secure, body, nonce, ciphertext, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-        params![record.project_id, record.folder_id, record.title, secure, text, nonce, ciphertext, now],
+        "INSERT INTO items (project_id, folder_id, title, secure, body, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 0, '', ?4, ?4)",
+        params![record.project_id, record.folder_id, record.title, now],
     )?;
     let id = tx.last_insert_rowid();
+    store_body(&tx, id, record.body, now)?;
     replace_tags(&tx, id, record.tags)?;
     tx.commit()?;
     Ok(id)
 }
 
 pub fn update(conn: &Connection, id: i64, record: &ItemRecord, now: i64) -> AppResult<()> {
-    let (secure, text, nonce, ciphertext) = body_columns(record.body);
     let tx = Change::begin(conn)?;
     let changed = tx.execute(
-        "UPDATE items SET project_id = ?2, folder_id = ?3, title = ?4, secure = ?5, body = ?6,
-         nonce = ?7, ciphertext = ?8, updated_at = ?9 WHERE id = ?1",
-        params![
-            id,
-            record.project_id,
-            record.folder_id,
-            record.title,
-            secure,
-            text,
-            nonce,
-            ciphertext,
-            now
-        ],
+        "UPDATE items SET project_id = ?2, folder_id = ?3, title = ?4, updated_at = ?5
+         WHERE id = ?1",
+        params![id, record.project_id, record.folder_id, record.title, now],
     )?;
     expect_changed(changed)?;
+    store_body(&tx, id, record.body, now)?;
     replace_tags(&tx, id, record.tags)?;
     tx.commit()?;
     Ok(())
 }
 
-/// Copies an item, its encrypted columns and tags as-is. Sharing the nonce is safe because the
-/// plaintext is identical; any later edit re-encrypts with a fresh nonce.
+/// Copies an item, its encrypted columns, secret records (under new ids) and tags. Sharing a
+/// nonce is safe because the plaintext is identical; any later edit re-encrypts afresh.
 pub fn duplicate(conn: &Connection, id: i64, now: i64) -> AppResult<i64> {
     let tx = Change::begin(conn)?;
     let changed = tx.execute(
@@ -188,6 +203,12 @@ pub fn duplicate(conn: &Connection, id: i64, now: i64) -> AppResult<i64> {
     )?;
     expect_changed(changed)?;
     let copy = tx.last_insert_rowid();
+    let secure: bool = tx.query_row("SELECT secure FROM items WHERE id = ?1", [id], |row| {
+        row.get(0)
+    })?;
+    if !secure {
+        stored::copy_all(&tx, Owner::Item(id), Owner::Item(copy), now)?;
+    }
     tx.execute(
         "INSERT INTO item_tags (item_id, tag) SELECT ?2, tag FROM item_tags WHERE item_id = ?1",
         params![id, copy],
@@ -211,6 +232,16 @@ pub fn move_to(
     expect_changed(changed)
 }
 
+/// Replaces an item's tags without touching its body.
+pub fn set_tags(conn: &Connection, id: i64, tags: &[String], now: i64) -> AppResult<()> {
+    let changed = conn.execute(
+        "UPDATE items SET updated_at = ?2 WHERE id = ?1",
+        params![id, now],
+    )?;
+    expect_changed(changed)?;
+    replace_tags(conn, id, tags)
+}
+
 /// Renames an item without touching its body.
 pub fn rename(conn: &Connection, id: i64, title: &str, now: i64) -> AppResult<()> {
     let changed = conn.execute(
@@ -224,11 +255,14 @@ pub fn delete(conn: &Connection, id: i64) -> AppResult<()> {
     expect_changed(conn.execute("DELETE FROM items WHERE id = ?1", [id])?)
 }
 
-/// The stored text of every note that isn't secure: plain bodies, or templates whose secrets are
-/// `` `!n!` `` markers. Nothing here is decrypted.
+/// The text of every note that isn't secure: plain bodies, or positional templates whose
+/// secrets are `` `!n!` `` markers. Nothing here is decrypted.
 pub fn templates(conn: &Connection) -> AppResult<Vec<(i64, String)>> {
     let mut stmt = conn.prepare("SELECT id, body FROM items WHERE secure = 0 AND body != ''")?;
-    let rows = stmt.query_map([], |row| Ok((row.get("id")?, row.get("body")?)))?;
+    let rows = stmt.query_map([], |row| {
+        let body: String = row.get("body")?;
+        Ok((row.get("id")?, stored::positional_text(&body)))
+    })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -356,10 +390,10 @@ mod tests {
             Body::Plain("Host: DB.example.com".into()),
             Body::Inline {
                 template: "pass: `!0!`".into(),
-                secrets: SecureBody {
+                secrets: Spans::Legacy(SecureBody {
                     nonce: vec![0],
                     ciphertext: vec![0],
-                },
+                }),
             },
             Body::Secure(SecureBody {
                 nonce: vec![0],

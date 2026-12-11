@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
 
+use super::sealing;
 use crate::{
     auth,
     backup::{self, Trigger},
@@ -11,6 +12,7 @@ use crate::{
     lock_events::SESSION_CHANGED,
     session::{self, SessionInfo},
     state::AppState,
+    time::now_millis,
 };
 
 #[tauri::command]
@@ -54,10 +56,24 @@ pub async fn authenticated_key(reason: &'static str) -> AppResult<VaultKey> {
     crypto::load_or_create_key()
 }
 
-/// Opens (or restarts) the unlock window with the configured length.
+/// Opens (or restarts) the unlock window with the configured length. Texts still storing their
+/// secrets the old way are converted first; a failure leaves them for the next unlock.
 fn open_window(state: &AppState, key: VaultKey) -> AppResult<SessionInfo> {
-    let length = settings::load(&state.db())?.unlock_window();
+    let (length, upgraded) = {
+        let conn = state.db();
+        let upgraded = match sealing::upgrade(&conn, &key, now_millis()) {
+            Ok(count) => count > 0,
+            Err(e) => {
+                eprintln!("Converting stored secrets failed: {e}");
+                false
+            }
+        };
+        (settings::load(&conn)?.unlock_window(), upgraded)
+    };
     let info = state.session().open_window(key, length);
+    if upgraded {
+        state.session().mark_changed();
+    }
     session::schedule_expiry(Arc::clone(&state.session), length);
     Ok(info)
 }

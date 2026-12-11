@@ -46,7 +46,8 @@ export function useProjectOverview({ projectId, run, session, onCopy }: Options)
   }, [load]);
 
   async function saveReadme(readme: string) {
-    await session.withUnlock(() => api.updateProjectReadme(projectId, readme));
+    const opened = project?.updatedAt ?? null;
+    await session.withUnlock(() => api.updateProjectReadme(projectId, readme, opened));
     await load();
   }
 
@@ -59,7 +60,8 @@ export function useProjectOverview({ projectId, run, session, onCopy }: Options)
   const save = () =>
     run(async () => {
       if (draft === null) return;
-      await session.withUnlock(() => api.updateProjectReadme(projectId, draft));
+      const opened = project?.updatedAt ?? null;
+      await session.withUnlock(() => api.updateProjectReadme(projectId, draft, opened));
       setDraft(null);
       await load();
     });

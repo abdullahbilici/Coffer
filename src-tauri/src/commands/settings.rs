@@ -10,6 +10,8 @@ use crate::{
     mcp,
     session::{self, SessionInfo},
     state::AppState,
+    time::now_millis,
+    usage,
 };
 
 #[tauri::command]
@@ -66,14 +68,14 @@ pub fn set_mcp_access(state: State<AppState>, on: bool) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn set_mcp_create(state: State<AppState>, on: bool) -> AppResult<()> {
-    store_mcp_create(state.inner(), on)
+pub fn set_mcp_edit(state: State<AppState>, on: bool) -> AppResult<()> {
+    store_mcp_edit(state.inner(), on)
 }
 
-fn store_mcp_create(state: &AppState, on: bool) -> AppResult<()> {
+fn store_mcp_edit(state: &AppState, on: bool) -> AppResult<()> {
     let conn = state.db();
     state.session().require_unlocked()?;
-    settings::set_mcp_create(&conn, on)
+    settings::set_mcp_edit(&conn, on)
 }
 
 /// What a debug build calls itself in the sidebar: `DEV`, or `DEV INSECURE` when it runs with the
@@ -88,6 +90,22 @@ pub fn dev_badge() -> Option<&'static str> {
     });
     #[cfg(not(debug_assertions))]
     None
+}
+
+/// How `coffer --mcp` was used in the last `days` days (all kept, without `days`): calls, errors
+/// and last use per tool, every tool listed.
+#[tauri::command]
+pub fn mcp_usage(state: State<AppState>, days: Option<u32>) -> AppResult<usage::Report> {
+    state.session().require_entered()?;
+    let since = days.map_or(0, |d| now_millis() - i64::from(d) * 24 * 60 * 60 * 1000);
+    let conn = usage::open(&mcp::usage_path()?)?;
+    usage::report(&conn, since, &mcp::tool_names())
+}
+
+#[tauri::command]
+pub fn clear_mcp_usage(state: State<AppState>) -> AppResult<()> {
+    state.session().require_unlocked()?;
+    usage::clear(&usage::open(&mcp::usage_path()?)?)
 }
 
 /// The command that registers this binary with Claude Code.
@@ -109,24 +127,24 @@ mod tests {
     #[test]
     fn the_create_switch_is_stored_only_while_unlocked() {
         let state = AppState::new(open_in_memory());
-        assert!(store_mcp_create(&state, true).is_err());
-        assert!(!settings::load(&state.db()).unwrap().mcp_create);
+        assert!(store_mcp_edit(&state, true).is_err());
+        assert!(!settings::load(&state.db()).unwrap().mcp_edit);
 
         state
             .session()
             .open_window(Zeroizing::new(vec![0; 32]), Some(Duration::from_secs(60)));
-        store_mcp_create(&state, true).unwrap();
+        store_mcp_edit(&state, true).unwrap();
         let stored: String = state
             .db()
             .query_row(
-                "SELECT value FROM settings WHERE key = 'mcp_create'",
+                "SELECT value FROM settings WHERE key = 'mcp_edit'",
                 [],
                 |row| row.get("value"),
             )
             .unwrap();
         assert_eq!(stored, "1");
-        assert!(settings::load(&state.db()).unwrap().mcp_create);
-        store_mcp_create(&state, false).unwrap();
-        assert!(!settings::load(&state.db()).unwrap().mcp_create);
+        assert!(settings::load(&state.db()).unwrap().mcp_edit);
+        store_mcp_edit(&state, false).unwrap();
+        assert!(!settings::load(&state.db()).unwrap().mcp_edit);
     }
 }

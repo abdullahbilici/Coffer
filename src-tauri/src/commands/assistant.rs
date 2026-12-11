@@ -133,7 +133,7 @@ fn seal_turn(key: &VaultKey, turn: &Turn) -> AppResult<SecureBody> {
 }
 
 fn open_turn(key: &VaultKey, sealed: &SecureBody) -> AppResult<Turn> {
-    let json = open_with(key, None, sealed)?;
+    let json = open_with(key, sealed)?;
     serde_json::from_str(&json).map_err(|_| AppError::Crypto("Corrupted message".to_string()))
 }
 
@@ -312,7 +312,7 @@ pub fn list_conversations(state: State<AppState>) -> AppResult<Vec<Conversation>
         .map(|row| {
             Ok(Conversation {
                 id: row.id,
-                title: open_with(&key, None, &row.title)?.to_string(),
+                title: open_with(&key, &row.title)?.to_string(),
                 created_at: row.created_at,
                 updated_at: row.updated_at,
                 replying: replies.contains_key(&row.id),
@@ -373,11 +373,7 @@ pub fn send_message(
                     .into_iter()
                     .find(|row| row.id == id)
                     .ok_or(AppError::NotFound)?;
-                (
-                    id,
-                    open_with(&key, None, &row.title)?.to_string(),
-                    row.created_at,
-                )
+                (id, open_with(&key, &row.title)?.to_string(), row.created_at)
             }
             None => {
                 let title = match &paste {

@@ -3,13 +3,13 @@ use tauri::State;
 
 use super::{
     ensure_folder_in_project, required_name,
-    sealing::{open, seal, seal_inline},
+    sealing::{open_encrypted, previous_spans, reseal_inline, seal},
+    unchanged_since,
 };
 use crate::{
     db::{
-        inbox,
-        items::{self, Body, Encrypted, Item, ItemRecord, ItemSummary},
-        pins::{PinKind, PinRef},
+        items::{self, Body, Item, ItemRecord, ItemSummary},
+        secrets::Owner,
     },
     error::AppResult,
     state::AppState,
@@ -27,6 +27,8 @@ pub struct SaveItemInput {
     body: String,
     secure: bool,
     tags: Vec<String>,
+    /// What the editor opened with; `None` skips the check.
+    expected_updated_at: Option<i64>,
 }
 
 #[tauri::command]
@@ -38,8 +40,8 @@ pub fn get_item(state: State<AppState>, id: i64) -> AppResult<Item> {
 #[tauri::command]
 pub fn reveal_item(state: State<AppState>, id: i64) -> AppResult<String> {
     state.session().require_entered()?;
-    let Encrypted { template, sealed } = items::encrypted(&state.db(), id)?;
-    open(&state, template.as_deref(), &sealed)
+    let encrypted = items::encrypted(&state.db(), id)?;
+    Ok(open_encrypted(&state.session().active_key()?, &encrypted)?.to_string())
 }
 
 #[tauri::command]
@@ -60,11 +62,18 @@ pub fn save_item(state: State<AppState>, input: SaveItemInput) -> AppResult<Item
     let conn = state.db();
 
     ensure_folder_in_project(&conn, input.folder_id, input.project_id)?;
+    if let Some(id) = input.id {
+        unchanged_since(&conn, "items", id, input.expected_updated_at)?;
+    }
 
     let body = if input.secure {
         Body::Secure(seal(&state, &input.body)?)
     } else {
-        match seal_inline(&state, &input.body)? {
+        let previous = match input.id {
+            Some(id) => previous_spans(&conn, Owner::Item(id))?,
+            None => None,
+        };
+        match reseal_inline(&state, &input.body, previous.as_ref())? {
             Some((template, secrets)) => Body::Inline { template, secrets },
             None => Body::Plain(input.body),
         }
@@ -98,15 +107,7 @@ pub fn move_item(
     state.session().require_unlocked()?;
     let conn = state.db();
     ensure_folder_in_project(&conn, folder_id, project_id)?;
-    items::move_to(&conn, id, project_id, folder_id, now_millis())?;
-    // Moving something out of the Inbox is accepting it.
-    inbox::remove(
-        &conn,
-        PinRef {
-            kind: PinKind::Item,
-            id,
-        },
-    )
+    items::move_to(&conn, id, project_id, folder_id, now_millis())
 }
 
 #[tauri::command]

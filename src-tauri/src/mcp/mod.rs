@@ -1,13 +1,20 @@
 //! `coffer --mcp`: a Model Context Protocol server on stdin/stdout, so an MCP client (Claude Code,
-//! Claude Desktop) can ask about the user's projects. It runs the assistant's read tools on a
-//! read-only connection and never touches the Keychain, Touch ID or the session, so it holds no
-//! key and cannot decrypt anything: secrets only ever appear as handles. It answers only while
-//! "Allow MCP access" is on, checked on every request so switching it off takes effect at once.
+//! Claude Desktop) can use the owner's vault. It never touches the Keychain, Touch ID or the
+//! session, so it holds no key and cannot decrypt anything: secrets only ever appear as handles.
+//! It answers only while "Allow MCP access" is on, checked on every request so switching it off
+//! takes effect at once.
 //!
-//! With "Allow MCP to create notes" on as well, it may also create projects, folders and notes
-//! (`create`): plain text into the Inbox, never an edit and never a secret value.
+//! Read tools (`read`, `log`) run on a read-only connection. With "Allow MCP to edit" on as
+//! well, write tools (`write`) create, change, move and delete anything, each change recorded
+//! with what it touched (`db::changes`) so the owner can see and undo it in Coffer.
 
-mod create;
+mod fail;
+mod log;
+mod read;
+mod target;
+mod text;
+mod view;
+mod write;
 
 use std::{
     io::{self, BufRead, Write},
@@ -21,8 +28,8 @@ use crate::{
     assistant::tools,
     db::{self, settings},
     error::{AppError, AppResult},
-    links,
-    time::local_today,
+    time::{local_today, now_millis},
+    usage,
 };
 
 /// Must match `identifier` in `tauri.conf.json`: the app keeps its vault in this folder of
@@ -41,30 +48,18 @@ const UNAVAILABLE: i64 = -32001;
 
 const ACCESS_OFF: &str =
     "MCP access is off. Turn on Allow MCP access in Coffer's Settings, under Integrations.";
-const CREATE_OFF: &str = "Creating notes is off. Turn on Allow MCP to create notes in Coffer's \
-Settings, under Integrations.";
+const EDIT_OFF: &str = "Editing is off. Ask the owner to turn on Allow MCP to edit in Coffer's \
+Settings, under Integrations; reading works meanwhile.";
 
-const INSTRUCTIONS: &str = "Coffer is the owner's local vault of projects, notes, todos and \
-payments.
-- Search Coffer before answering anything about credentials, logins, servers, hosts, keys, \
-tokens, payments or todos.
-- Secret values never reach you: they are handles like [n12.0] (a secret in note 12), [p3.0] \
-(project 3's overview), [t4.0] (todo 4) or [n12] (a whole secret note), each with a \
-coffer://secret/... link. Answer with the handle, the note's path and that link; the owner \
-reveals or copies the value in Coffer.
-- Never ask the owner to paste a secret, and never write a secret value into files, commits \
-or messages.
-- create_* tools add new projects, folders and notes to the owner's Inbox once the owner turns \
-on Allow MCP to create notes. \
-They never change what exists. Leave an empty secret `!!` where a value goes; the owner \
-fills it in Coffer.";
+const INSTRUCTIONS: &str = include_str!("instructions.txt");
 
 /// Runs the server until stdin closes. Returns the process exit code.
 pub fn serve() -> i32 {
     let mut server = Server::new(
         || db::open_read_only(&vault_path()?),
         || db::open_writer(&vault_path()?),
-    );
+    )
+    .with_usage(|| usage::open(&usage::path_for(&vault_path()?)));
     match run(&mut server, io::stdin().lock(), io::stdout().lock()) {
         Ok(()) => 0,
         Err(e) => {
@@ -143,10 +138,17 @@ impl RpcError {
 
 struct Server {
     open: Box<dyn Fn() -> AppResult<Connection>>,
-    /// For create tools only, opened per call.
+    /// For write tools only, opened per call.
     open_writer: Box<dyn Fn() -> AppResult<Connection>>,
     /// Opened on the first request that needs it, and again after a failure.
     conn: Option<Connection>,
+    /// The client's name and version from `initialize`, for the change log.
+    client: String,
+    open_usage: Option<Box<dyn Fn() -> AppResult<Connection>>>,
+    /// Where tool calls are counted, opened on the first one.
+    usage: Option<Connection>,
+    /// Tells this server's calls apart from another's in the statistics.
+    session: String,
 }
 
 impl Server {
@@ -158,6 +160,35 @@ impl Server {
             open: Box::new(open),
             open_writer: Box::new(open_writer),
             conn: None,
+            client: String::new(),
+            open_usage: None,
+            usage: None,
+            session: session_id(),
+        }
+    }
+
+    fn with_usage(mut self, open: impl Fn() -> AppResult<Connection> + 'static) -> Self {
+        self.open_usage = Some(Box::new(open));
+        self
+    }
+
+    /// Counts a tool call. Statistics never fail a call.
+    fn record(&mut self, tool: &str, error: Option<&str>, ms: i64, out_chars: usize) {
+        if self.usage.is_none() {
+            self.usage = self.open_usage.as_ref().and_then(|open| open().ok());
+        }
+        let Some(conn) = &self.usage else { return };
+        let call = usage::Call {
+            at: now_millis(),
+            session: &self.session,
+            client: &self.client,
+            tool,
+            error,
+            ms,
+            out_chars,
+        };
+        if usage::record(conn, &call).is_err() {
+            self.usage = None;
         }
     }
 
@@ -188,6 +219,12 @@ impl Server {
             "ping" => Ok(json!({})),
             "initialize" => {
                 self.vault()?;
+                let info = &params["clientInfo"];
+                self.client = [&info["name"], &info["version"]]
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 let asked = params.get("protocolVersion").and_then(Value::as_str);
                 let version = PROTOCOL_VERSIONS
                     .iter()
@@ -200,28 +237,28 @@ impl Server {
                     "instructions": INSTRUCTIONS,
                 }))
             }
-            // The create tools are always listed (the list doesn't change while a client is
-            // connected); a call while creating is off gets `CREATE_OFF`.
+            // Write tools are always listed (the list doesn't change while a client is
+            // connected); a call while editing is off gets `EDIT_OFF`.
             "tools/list" => {
                 self.vault()?;
                 let describe = |spec: tools::Spec, read_only: bool| {
+                    let idempotent = ["update", "edit_text", "move"].contains(&spec.name);
                     json!({
                         "name": spec.name,
                         "description": spec.description,
                         "inputSchema": spec.parameters,
                         "annotations": {
                             "readOnlyHint": read_only,
-                            "destructiveHint": false,
+                            "destructiveHint": write::destructive(spec.name),
+                            "idempotentHint": idempotent,
                             "openWorldHint": false,
                         },
                     })
                 };
-                let mut list: Vec<Value> = tools::catalog()
-                    .into_iter()
-                    .map(|spec| describe(spec, true))
-                    .collect();
+                let reads = read::catalog().into_iter().chain([log::spec()]);
+                let mut list: Vec<Value> = reads.map(|spec| describe(spec, true)).collect();
                 list.extend(
-                    create::catalog()
+                    write::catalog()
                         .into_iter()
                         .map(|spec| describe(spec, false)),
                 );
@@ -236,26 +273,21 @@ impl Server {
                     None | Some(Value::Null) => json!({}),
                     Some(args) => args.clone(),
                 };
-                if create::is_create_tool(name) {
-                    if !self.creating()? {
-                        return Err(RpcError::new(UNAVAILABLE, CREATE_OFF));
-                    }
-                    let conn = (self.open_writer)()
-                        .map_err(|e| RpcError::new(UNAVAILABLE, e.to_string()))?;
-                    return Ok(tool_result(create::run(&conn, name, &args)));
-                }
-                if !tools::catalog().iter().any(|spec| spec.name == name) {
-                    return Err(RpcError::new(
-                        INVALID_PARAMS,
-                        format!("Unknown tool {name}"),
-                    ));
-                }
-                let conn = self.vault()?;
-                let text = read(conn, |conn| {
-                    tools::run(conn, &local_today("yyyy-MM-dd"), name, &args)
+                let started = std::time::Instant::now();
+                let outcome = self.tool(name, &args);
+                let ms = started.elapsed().as_millis() as i64;
+                let (error, chars) = match &outcome {
+                    Ok(Ok(text)) => (None, text.len()),
+                    Ok(Err(fail)) => (Some(fail.kind), fail.message.len()),
+                    Err(e) if e.message == ACCESS_OFF => (Some("access_off"), 0),
+                    Err(e) if e.code == INVALID_PARAMS => (Some("unknown_tool"), 0),
+                    Err(_) => (Some("unavailable"), 0),
+                };
+                self.record(name, error, ms, chars);
+                Ok(match outcome? {
+                    Ok(text) => tool_result(text, false),
+                    Err(fail) => tool_result(format!("Error: {}", fail.message), true),
                 })
-                .map_err(|e| RpcError::new(UNAVAILABLE, e.to_string()))?;
-                Ok(tool_result(links::annotate(&text)))
             }
             _ => Err(RpcError::new(
                 METHOD_NOT_FOUND,
@@ -264,10 +296,37 @@ impl Server {
         }
     }
 
-    /// Whether create tools may run: access on, and creating on too.
-    fn creating(&mut self) -> Result<bool, RpcError> {
+    /// Runs a tool. An unknown tool or an unreadable vault is a protocol error; anything the
+    /// tool itself refuses comes back as its failure, for Claude to read.
+    fn tool(&mut self, name: &str, args: &Value) -> Result<fail::ToolResult, RpcError> {
+        let unavailable = |e: AppError| RpcError::new(UNAVAILABLE, e.to_string());
+        let today = local_today("yyyy-MM-dd");
+        if write::is_write_tool(name) {
+            let conn = self.vault()?;
+            if !settings::mcp_edit(conn).map_err(unavailable)? {
+                return Ok(Err(fail::Fail::edit_off(EDIT_OFF)));
+            }
+            let writer = (self.open_writer)().map_err(unavailable)?;
+            return Ok(write::run(&writer, &self.client, &today, name, args));
+        }
+        let changes = name == log::spec().name;
+        if !changes && !read::catalog().iter().any(|spec| spec.name == name) {
+            return Err(RpcError::new(
+                INVALID_PARAMS,
+                format!("Unknown tool {name}"),
+            ));
+        }
         let conn = self.vault()?;
-        settings::mcp_create(conn).map_err(|e| RpcError::new(UNAVAILABLE, e.to_string()))
+        read(conn, |conn| {
+            let vault = view::Vault::load(conn, &today)?;
+            Ok::<_, AppError>(if changes {
+                log::run(conn, &vault, args)
+            } else {
+                read::run(&vault, name, args)
+            })
+        })
+        .and_then(|r| r)
+        .map_err(unavailable)
     }
 
     /// The open vault, if access is on.
@@ -289,10 +348,31 @@ impl Server {
     }
 }
 
-fn tool_result(text: String) -> Value {
+/// The file the server counts its calls in (see `usage`).
+pub fn usage_path() -> AppResult<PathBuf> {
+    Ok(usage::path_for(&vault_path()?))
+}
+
+/// Every tool, in the order the server lists them.
+pub fn tool_names() -> Vec<&'static str> {
+    read::catalog()
+        .into_iter()
+        .chain([log::spec()])
+        .chain(write::catalog())
+        .map(|spec| spec.name)
+        .collect()
+}
+
+fn session_id() -> String {
+    let mut bytes = [0u8; 6];
+    let _ = getrandom::fill(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn tool_result(text: String, failed: bool) -> Value {
     json!({
         "content": [{ "type": "text", "text": text }],
-        "isError": text.starts_with("Error:"),
+        "isError": failed,
     })
 }
 
@@ -322,7 +402,7 @@ mod tests {
     use crate::{
         commands::sealing::{seal_inline_with, seal_with},
         db::{
-            folders, inbox,
+            folders,
             items::{self, Body, ItemRecord},
             payments::{self, PaymentRecord},
             projects,
@@ -356,11 +436,16 @@ mod tests {
         }
 
         fn server(&self) -> Server {
-            let (path, writer) = (self.0.clone(), self.0.clone());
+            let (path, writer, stats) = (self.0.clone(), self.0.clone(), self.usage());
             Server::new(
                 move || db::open_read_only(&path),
                 move || db::open_writer(&writer),
             )
+            .with_usage(move || usage::open(&stats))
+        }
+
+        fn usage(&self) -> PathBuf {
+            usage::path_for(&self.0)
         }
 
         fn allow(&self, on: bool) {
@@ -371,6 +456,7 @@ mod tests {
     impl Drop for TempVault {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(self.usage());
         }
     }
 
@@ -481,12 +567,12 @@ mod tests {
                 ),
                 json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string(),
                 request(2, "tools/list", json!({})),
-                call(3, "get_note", json!({ "id": 1 })),
+                call(3, "get", json!({ "targets": ["note:1"] })),
                 request(4, "ping", json!({})),
                 "{not json".to_string(),
                 request(5, "resources/list", json!({})),
                 call(6, "delete_note", json!({ "id": 1 })),
-                call(7, "get_note", json!({ "id": 99 })),
+                call(7, "get", json!({ "targets": ["note:99"] })),
             ],
         );
         // The notification got no answer, everything else did, in order.
@@ -506,21 +592,25 @@ mod tests {
         assert_eq!(init["protocolVersion"], "2025-06-18");
         assert_eq!(init["serverInfo"]["name"], "coffer");
         let tools = responses[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
         let read_only = |t: &&Value| t["annotations"]["readOnlyHint"] == true;
-        assert_eq!(tools.iter().filter(read_only).count(), 8);
-        assert_eq!(tools[1]["inputSchema"]["required"], json!(["project"]));
+        assert_eq!(tools.iter().filter(read_only).count(), 6);
+        assert_eq!(tools[1]["inputSchema"]["required"], json!(["query"]));
         let note = text(&responses[2]);
         assert!(
-            note.contains("Password: [n1.0] (coffer://secret/n1.0) [n1.1] (coffer://secret/n1.1)"),
+            note.starts_with("note:1 · Acme Corp/Infra/Hosting panel · coffer://note/1"),
             "{note}"
         );
+        assert!(note.contains("secret links: coffer://secret/s"), "{note}");
+        assert!(note.contains("Password: [s"), "{note}");
         assert_eq!(responses[2]["result"]["isError"], false);
         assert_eq!(responses[3]["result"], json!({}));
         assert_eq!(responses[4]["error"]["code"], PARSE_ERROR);
         assert_eq!(responses[5]["error"]["code"], METHOD_NOT_FOUND);
         assert_eq!(responses[6]["error"]["code"], INVALID_PARAMS);
-        assert_eq!(text(&responses[7]), "Error: not found");
+        assert_eq!(
+            text(&responses[7]),
+            "Error: There is no note:99. Find it with search or overview."
+        );
         assert_eq!(responses[7]["result"]["isError"], true);
     }
 
@@ -529,25 +619,38 @@ mod tests {
         let vault = TempVault::new("masking");
         vault.allow(true);
         let calls = [
-            call(1, "list_projects", json!({})),
-            call(2, "get_project", json!({ "project": "acme" })),
-            call(3, "list_folder", json!({ "folder_id": 1 })),
+            call(1, "overview", json!({})),
+            call(2, "get", json!({ "targets": ["acme corp"], "full": true })),
+            call(
+                3,
+                "get",
+                json!({ "targets": ["Acme Corp/Infra", "todo:1", "payment:1"] }),
+            ),
             call(4, "search", json!({ "query": "password" })),
             call(5, "search", json!({ "query": "hunter2" })),
             call(6, "search", json!({ "query": "pin" })),
-            call(7, "get_note", json!({ "id": 1 })),
-            call(8, "get_note", json!({ "id": 2 })),
-            call(9, "list_todos", json!({ "include_done": true })),
-            call(10, "list_payments", json!({})),
-            call(11, "project_spend", json!({ "project": "Acme Corp" })),
+            call(7, "get", json!({ "targets": "note:1" })),
+            call(8, "get", json!({ "targets": ["Acme Corp/Recovery codes"] })),
+            call(9, "todos", json!({ "when": "all" })),
+            call(10, "payments", json!({})),
+            call(11, "overview", json!({ "empty": true })),
+            call(12, "search", json!({ "query": "[s1]" })),
         ];
         // `exchange` fails on any secret in the output.
         let responses = exchange(&mut vault.server(), &calls);
-        assert!(responses.iter().all(|r| r["result"]["isError"] == false));
-        assert!(text(&responses[1]).contains("AWS root: [p1.0]"));
-        assert!(text(&responses[7]).contains("[n2]"));
-        assert!(text(&responses[8]).contains("Plain part, PIN [t1.0]"));
-        assert!(text(&responses[10]).contains("12.49 EUR"));
+        assert!(
+            responses.iter().all(|r| r["result"]["isError"] == false),
+            "{responses:?}"
+        );
+        assert!(
+            text(&responses[1]).contains("AWS root: [s1]"),
+            "{}",
+            text(&responses[1])
+        );
+        assert!(text(&responses[7]).contains("secure: the whole text is secret [n2]"));
+        assert!(text(&responses[8]).contains("todo:1 Renew SSL"));
+        assert!(text(&responses[9]).contains("12.49 EUR"));
+        assert!(text(&responses[11]).starts_with("[s1] is in:\n\nproject:1"));
     }
 
     #[test]
@@ -564,22 +667,22 @@ mod tests {
             &[
                 request(1, "initialize", json!({})),
                 request(2, "tools/list", json!({})),
-                call(3, "list_projects", json!({})),
+                call(3, "overview", json!({})),
             ],
         );
         assert!(refused(&off), "{off:?}");
         // Checked on every request: the switch works on a server that's already running.
         vault.allow(true);
-        let on = exchange(&mut server, &[call(4, "list_projects", json!({}))]);
+        let on = exchange(&mut server, &[call(4, "overview", json!({}))]);
         assert!(text(&on[0]).contains("Acme Corp"));
         vault.allow(false);
-        let off = exchange(&mut server, &[call(5, "list_projects", json!({}))]);
+        let off = exchange(&mut server, &[call(5, "overview", json!({}))]);
         assert!(refused(&off));
     }
 
     #[test]
-    fn creating_needs_its_own_switch() {
-        let vault = TempVault::new("create");
+    fn editing_needs_its_own_switch() {
+        let vault = TempVault::new("edit");
         vault.allow(true);
         let mut server = vault.server();
         let names = |response: &Value| -> Vec<String> {
@@ -590,36 +693,72 @@ mod tests {
                 .map(|t| t["name"].as_str().unwrap().to_string())
                 .collect()
         };
-        let note = json!({ "project": "Acme Corp", "title": "Stripe", "body": "Password: `!!`" });
+        let note = json!({ "at": "Acme Corp", "entries": [{ "note": "Stripe", "text": "Password: `!!`" }] });
         let off = exchange(
             &mut server,
             &[
                 request(1, "tools/list", json!({})),
-                call(2, "create_note", note.clone()),
+                call(2, "create", note.clone()),
             ],
         );
-        assert!(names(&off[0]).contains(&"create_note".to_string()));
-        assert_eq!(off[1]["error"]["message"], CREATE_OFF);
-        assert!(inbox::list(&vault.writer()).unwrap().is_empty());
+        assert_eq!(names(&off[0]).len(), 14);
+        assert_eq!(text(&off[1]), format!("Error: {EDIT_OFF}"));
+        assert_eq!(off[1]["result"]["isError"], true);
 
-        settings::set_mcp_create(&vault.writer(), true).unwrap();
+        settings::set_mcp_edit(&vault.writer(), true).unwrap();
         let on = exchange(
             &mut server,
             &[
-                request(3, "tools/list", json!({})),
-                call(4, "create_note", note.clone()),
+                request(
+                    3,
+                    "initialize",
+                    json!({ "clientInfo": { "name": "claude-code", "version": "2.1" } }),
+                ),
+                call(4, "create", note.clone()),
                 call(5, "search", json!({ "query": "Stripe" })),
+                call(6, "changes", json!({})),
             ],
         );
-        assert!(names(&on[0]).contains(&"create_note".to_string()));
-        assert!(text(&on[1]).contains("coffer://note/3"), "{}", text(&on[1]));
-        assert!(text(&on[2]).contains("Stripe"));
-        assert_eq!(inbox::list(&vault.writer()).unwrap().len(), 1);
+        assert!(
+            text(&on[1]).starts_with("change c1 · created 1 note in Acme Corp\n- note:3 Acme Corp/Stripe · coffer://note/3 · empty: Password"),
+            "{}",
+            text(&on[1])
+        );
+        assert!(text(&on[2]).contains("Password: `!!`"));
+        assert!(
+            text(&on[3]).ends_with("created 1 note in Acme Corp · claude-code 2.1"),
+            "{}",
+            text(&on[3])
+        );
 
-        // Access off cuts creating off too.
+        // Access off cuts editing off too.
         vault.allow(false);
-        let off = exchange(&mut server, &[call(6, "create_note", note)]);
+        let off = exchange(&mut server, &[call(7, "create", note)]);
         assert_eq!(off[0]["error"]["message"], ACCESS_OFF);
+
+        // Every call was counted, by kind of outcome, and no argument was kept.
+        let stats = usage::open(&vault.usage()).unwrap();
+        let report = usage::report(&stats, 0, &tool_names()).unwrap();
+        let create = report.tools.iter().find(|t| t.tool == "create").unwrap();
+        assert_eq!(create.calls, 3);
+        let kinds: Vec<&str> = create.error_kinds.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(kinds, ["access_off", "edit_off"]);
+        assert_eq!(
+            report
+                .tools
+                .iter()
+                .find(|t| t.tool == "undo")
+                .unwrap()
+                .calls,
+            0
+        );
+        assert!(report.clients.iter().any(|(c, _)| c == "claude-code 2.1"));
+        let dump: String = stats
+            .query_row("SELECT group_concat(tool || client) FROM calls", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(!dump.contains("Stripe"));
     }
 
     #[test]

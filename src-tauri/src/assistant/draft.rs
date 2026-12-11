@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     commands::{
-        sealing::{open_with, seal_inline_with, seal_with},
+        sealing::{open_encrypted, previous_spans, reseal_inline_with, seal_with},
         valid_date,
     },
     crypto::VaultKey,
@@ -32,6 +32,7 @@ use crate::{
         items::{self, Body, ItemRecord},
         payments::{self, Payment, PaymentRecord},
         projects,
+        secrets::{Owner, Spans},
         todos::{self, Todo, TodoRecord},
     },
     error::{AppError, AppResult},
@@ -185,7 +186,7 @@ pub fn stored_values(
     for (id, template) in items::templates(conn)? {
         let text = match key {
             Some(key) if template.contains("`!") => match items::encrypted(conn, id) {
-                Ok(encrypted) => open_with(key, encrypted.template.as_deref(), &encrypted.sealed)?,
+                Ok(encrypted) => open_encrypted(key, &encrypted)?,
                 Err(_) => Zeroizing::new(template),
             },
             _ => Zeroizing::new(template),
@@ -1157,6 +1158,10 @@ impl Writer<'_, '_> {
             Source::Todo => todos::description_secrets(self.ctx.conn, handle.id)
                 .map(|_| ())
                 .map_err(|_| missing()),
+            Source::Secret => match crate::db::secrets::owner_of(self.ctx.conn, handle.id) {
+                Ok(Some(_)) => Ok(()),
+                _ => Err(missing()),
+            },
         }
     }
 
@@ -2215,18 +2220,23 @@ fn note_plaintext(
     let item = items::get(conn, id)?;
     let s = &item.summary;
     if s.secure || s.has_secrets {
-        let encrypted = items::encrypted(conn, id)?;
-        let text = open_with(key, encrypted.template.as_deref(), &encrypted.sealed)?;
+        let text = open_encrypted(key, &items::encrypted(conn, id)?)?;
         return Ok((text, s.secure));
     }
     Ok((Zeroizing::new(item.body.unwrap_or_default()), false))
 }
 
-fn seal_body(key: &VaultKey, text: &str, secure: bool) -> AppResult<Body> {
+/// A body to store; secrets `previous` holds keep their records.
+fn seal_body(
+    key: &VaultKey,
+    text: &str,
+    secure: bool,
+    previous: Option<&Spans>,
+) -> AppResult<Body> {
     if secure {
         return Ok(Body::Secure(seal_with(key, text)?));
     }
-    Ok(match seal_inline_with(key, text)? {
+    Ok(match reseal_inline_with(key, text, previous)? {
         Some((template, secrets)) => Body::Inline { template, secrets },
         None => Body::Plain(text.to_string()),
     })
@@ -2244,7 +2254,8 @@ fn edit_note(
     let new = Zeroizing::new(change(&text)?);
     let item = items::get(conn, id)?;
     let s = item.summary;
-    let body = seal_body(key, &new, secure)?;
+    let previous = previous_spans(conn, Owner::Item(id))?;
+    let body = seal_body(key, &new, secure, previous.as_ref())?;
     items::update(
         conn,
         id,
@@ -2308,7 +2319,7 @@ pub fn apply(
                     let value = resolve(&change, key, inputs, &field.value)?;
                     *text = fields::add(&text, &field.label, &value, field.secret);
                 }
-                let body = seal_body(key, &text, false)?;
+                let body = seal_body(key, &text, false, None)?;
                 let record = ItemRecord {
                     project_id: id_of(&created, *project)?,
                     folder_id: opt_id(&created, *folder)?,
@@ -2453,8 +2464,11 @@ pub fn all_spans(conn: &Connection, key: &VaultKey) -> Vec<String> {
     let mut all = Vec::new();
     for item in items::list(conn).unwrap() {
         if item.has_secrets {
-            let sealed = items::encrypted(conn, item.id).unwrap().sealed;
-            let spans = crate::commands::sealing::open_spans(key, &sealed).unwrap();
+            let items::Encrypted::Inline { spans, .. } = items::encrypted(conn, item.id).unwrap()
+            else {
+                continue;
+            };
+            let spans = crate::commands::sealing::open_spans(key, &spans).unwrap();
             all.extend(spans.iter().cloned());
         }
     }
@@ -2482,6 +2496,7 @@ mod tests {
             &key,
             "URL: `https://panel.example`\nUser: `apo`\nPassword: `!hunter2-old!`",
             false,
+            None,
         )
         .unwrap();
         items::insert(

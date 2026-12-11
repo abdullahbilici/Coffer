@@ -1,0 +1,146 @@
+.day + .day {
+  margin-top: var(--space-6);
+}
+
+.dayTitle {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.change + .change {
+  border-top: 1px solid var(--color-border);
+}
+
+.undone {
+  opacity: 0.55;
+}
+
+.head {
+  cursor: default;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.summary {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.buttons {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: 0 var(--space-4) var(--space-4) calc(var(--space-4) + 14px + var(--space-3));
+}
+
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.entryHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+}
+
+.entryLink:hover .entryTitle {
+  color: var(--color-accent);
+}
+
+.entryTitle {
+  font-weight: 500;
+  user-select: text;
+}
+
+.badge {
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-selected);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  user-select: text;
+}
+
+.fieldLabel {
+  min-width: 80px;
+  color: var(--color-text-tertiary);
+}
+
+.before {
+  color: var(--color-text-tertiary);
+  text-decoration: line-through;
+}
+
+.diff {
+  overflow-x: auto;
+  padding: var(--space-2) 0;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  user-select: text;
+}
+
+.line {
+  padding: 0 var(--space-3);
+  white-space: pre;
+}
+
+.same {
+  color: var(--color-text-secondary);
+}
+
+.add {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.add::before {
+  content: "+ ";
+}
+
+.del {
+  color: var(--color-text-tertiary);
+  text-decoration: line-through;
+}
+
+.del::before {
+  content: "- ";
+}
+
+.same::before {
+  content: "  ";
+}
+
+.gap {
+  color: var(--color-text-tertiary);
+}

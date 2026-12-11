@@ -5,5 +5,7 @@ use tauri::State;
 #[tauri::command]
 pub fn take_link(state: State<AppState>) -> AppResult<Option<String>> {
     state.session().require_entered()?;
-    Ok(links::take())
+    links::take()
+        .map(|url| links::locate(&state.db(), url))
+        .transpose()
 }

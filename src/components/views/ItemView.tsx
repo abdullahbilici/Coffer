@@ -59,6 +59,7 @@ export function ItemView(props: Props) {
         body,
         secure: item.secure,
         tags: item.tags,
+        expectedUpdatedAt: item.updatedAt,
       });
     });
 

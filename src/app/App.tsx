@@ -6,12 +6,12 @@ import { SettingsModal } from "../components/settings/SettingsModal";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import { IconButton } from "../components/ui/IconButton";
 import { Toast } from "../components/ui/Toast";
+import { ChangesView } from "../components/views/ChangesView";
 import { ContainerView } from "../components/views/ContainerView";
 import { EmptySecretsView } from "../components/views/EmptySecretsView";
 import { EmptyView } from "../components/views/EmptyView";
 import { ItemEditor, emptyDraft } from "../components/views/ItemEditor";
 import { ItemListView } from "../components/views/ItemListView";
-import { InboxView } from "../components/views/InboxView";
 import { ItemView } from "../components/views/ItemView";
 import { LockScreen } from "../components/views/LockScreen";
 import { PaymentEditor } from "../components/views/PaymentEditor";
@@ -25,6 +25,7 @@ import { useAssistant } from "../hooks/useAssistant";
 import { useExpansion } from "../hooks/useExpansion";
 import { useNavigation } from "../hooks/useNavigation";
 import { useSession } from "../hooks/useSession";
+import { useStoredState } from "../hooks/useStoredState";
 import { useToast } from "../hooks/useToast";
 import { useVault } from "../hooks/useVault";
 import { api, errorMessage, type Tree } from "../lib/api";
@@ -50,6 +51,7 @@ export function App() {
   const [treeEdit, setTreeEdit] = useState<TreeEdit | null>(null);
   const [appearance, setAppearance] = useAppearance();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [changesSeen, setChangesSeen] = useStoredState("changes-seen", 0);
   /** Known before entering; an empty vault offers a restore on the launch screen. */
   const [vaultEmpty, setVaultEmpty] = useState(false);
   /** Settings → Assistant; off hides the assistant everywhere. */
@@ -304,8 +306,10 @@ export function App() {
         );
       case "payments":
         return <PaymentsView tree={tree} actions={actions} />;
-      case "inbox":
-        return <InboxView tree={tree} actions={actions} />;
+      case "changes":
+        return <ChangesView tree={tree} run={run} actions={actions} onSeen={setChangesSeen} />;
+      case "trash":
+        return <ChangesView tree={tree} run={run} actions={actions} trash />;
       case "empty":
         return <EmptySecretsView tree={tree} session={session} run={run} actions={actions} />;
       case "assistant":
@@ -355,6 +359,7 @@ export function App() {
         onLock={() => run(session.lock)}
         onSettings={() => setSettingsOpen(true)}
         assistant={assistantOn}
+        changesSeen={changesSeen}
         actions={actions}
       />
       <main className={styles.main}>

@@ -1,7 +1,10 @@
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use super::{SecureBody, expect_changed};
+use super::{
+    expect_changed,
+    secrets::{self as stored, Owner, Spans},
+};
 use crate::error::AppResult;
 
 #[derive(Serialize)]
@@ -16,7 +19,7 @@ pub struct ProjectSummary {
 pub struct Project {
     pub id: i64,
     pub name: String,
-    /// Markdown overview. With inline secrets this is the `` `!0!` ``-marker template;
+    /// Markdown overview. With inline secrets this is the positional `` `!0!` ``-marker template;
     /// the full text goes through `reveal_project_readme`.
     pub readme: String,
     pub has_secrets: bool,
@@ -36,14 +39,19 @@ pub fn list(conn: &Connection) -> AppResult<Vec<ProjectSummary>> {
 
 pub fn get(conn: &Connection, id: i64) -> AppResult<Project> {
     Ok(conn.query_row(
-        "SELECT id, name, readme, updated_at, readme_ciphertext IS NOT NULL AS has_secrets
-         FROM projects WHERE id = ?1",
+        &format!(
+            "SELECT id, name, readme, updated_at,
+             (readme_ciphertext IS NOT NULL OR {}) AS has_secrets
+             FROM projects WHERE id = ?1",
+            stored::exists_sql("project", "projects.id")
+        ),
         [id],
         |row| {
+            let readme: String = row.get("readme")?;
             Ok(Project {
                 id: row.get("id")?,
                 name: row.get("name")?,
-                readme: row.get("readme")?,
+                readme: stored::positional_text(&readme),
                 has_secrets: row.get("has_secrets")?,
                 updated_at: row.get("updated_at")?,
             })
@@ -67,44 +75,32 @@ pub fn rename(conn: &Connection, id: i64, name: &str, now: i64) -> AppResult<()>
     expect_changed(changed)
 }
 
-/// Stores the overview; `secrets` is `Some` when `readme` is a template with secret markers.
+/// Stores the overview; `secrets` is `Some` when `readme` is a positional template with secret
+/// markers.
 pub fn update_readme(
     conn: &Connection,
     id: i64,
     readme: &str,
-    secrets: Option<&SecureBody>,
+    secrets: Option<&Spans>,
     now: i64,
 ) -> AppResult<()> {
-    let changed = conn.execute(
-        "UPDATE projects SET readme = ?2, readme_nonce = ?3, readme_ciphertext = ?4, updated_at = ?5
-         WHERE id = ?1",
-        params![
-            id,
-            readme,
-            secrets.map(|s| &s.nonce),
-            secrets.map(|s| &s.ciphertext),
-            now
-        ],
+    let tx = super::Change::begin(conn)?;
+    let changed = tx.execute(
+        "UPDATE projects SET updated_at = ?2 WHERE id = ?1",
+        params![id, now],
     )?;
-    expect_changed(changed)
+    expect_changed(changed)?;
+    stored::store(&tx, Owner::Project(id), readme, secrets, now)?;
+    tx.commit()?;
+    Ok(())
 }
 
-/// The overview template and its sealed secrets.
-pub fn readme_secrets(conn: &Connection, id: i64) -> AppResult<(String, SecureBody)> {
-    Ok(conn.query_row(
-        "SELECT readme, readme_nonce, readme_ciphertext FROM projects
-         WHERE id = ?1 AND readme_ciphertext IS NOT NULL",
-        [id],
-        |row| {
-            Ok((
-                row.get("readme")?,
-                SecureBody {
-                    nonce: row.get("readme_nonce")?,
-                    ciphertext: row.get("readme_ciphertext")?,
-                },
-            ))
-        },
-    )?)
+/// The overview's positional template and its sealed secrets. `NotFound` when it has none.
+pub fn readme_secrets(conn: &Connection, id: i64) -> AppResult<(String, Spans)> {
+    match stored::load(conn, Owner::Project(id))? {
+        (template, Some(spans)) => Ok((template, spans)),
+        (_, None) => Err(crate::error::AppError::NotFound),
+    }
 }
 
 /// Deletes the project with all of its folders and items.
@@ -121,16 +117,16 @@ mod tests {
     fn readme_secrets_round_trip_through_storage() {
         let conn = open_in_memory();
         let id = insert(&conn, "Acme", "", 0).unwrap();
-        let sealed = SecureBody {
+        let sealed = Spans::Legacy(crate::db::SecureBody {
             nonce: vec![1; 12],
             ciphertext: vec![2; 32],
-        };
+        });
 
         update_readme(&conn, id, "pass: `!0!`", Some(&sealed), 1).unwrap();
         assert!(get(&conn, id).unwrap().has_secrets);
         let (template, stored) = readme_secrets(&conn, id).unwrap();
         assert_eq!(template, "pass: `!0!`");
-        assert_eq!(stored.ciphertext, sealed.ciphertext);
+        assert_eq!(stored, sealed);
 
         update_readme(&conn, id, "no secrets", None, 2).unwrap();
         assert!(!get(&conn, id).unwrap().has_secrets);

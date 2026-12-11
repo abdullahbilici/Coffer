@@ -2,10 +2,7 @@ use tauri::State;
 
 use super::{ensure_folder_in_project, required_name};
 use crate::{
-    db::{
-        folders, inbox,
-        pins::{PinKind, PinRef},
-    },
+    db::folders,
     error::{AppError, AppResult},
     state::AppState,
     time::now_millis,
@@ -49,15 +46,7 @@ pub fn move_folder(
             "A folder can't move into itself".to_string(),
         ));
     }
-    folders::move_to(&conn, id, project_id, parent_id)?;
-    // Moving something out of the Inbox is accepting it.
-    inbox::remove(
-        &conn,
-        PinRef {
-            kind: PinKind::Folder,
-            id,
-        },
-    )
+    folders::move_to(&conn, id, project_id, parent_id)
 }
 
 #[tauri::command]

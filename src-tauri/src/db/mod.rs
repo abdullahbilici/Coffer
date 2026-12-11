@@ -1,10 +1,11 @@
+pub mod changes;
 pub mod conversations;
 pub mod folders;
-pub mod inbox;
 pub mod items;
 pub mod payments;
 pub mod pins;
 pub mod projects;
+pub mod secrets;
 pub mod settings;
 pub mod todos;
 pub mod vault;
@@ -15,7 +16,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::{
     error::{AppError, AppResult},
-    secrets,
+    secrets as markup,
 };
 
 enum Migration {
@@ -183,7 +184,121 @@ const MIGRATIONS: &[Migration] = &[
     END;
 "#,
     ),
+    // One sealed record per inline secret, so a secret can move between texts without the key.
+    // A text's template names its records by id (`` `!41!` ``). Texts still holding a sealed
+    // list (their old ciphertext column set) are converted on the next unlock
+    // (`commands::sealing::upgrade`), which records their old positional handles as aliases.
+    Migration::Sql(
+        r#"
+    CREATE TABLE secrets (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_kind TEXT    NOT NULL CHECK (owner_kind IN ('item', 'project', 'todo')),
+        owner_id   INTEGER NOT NULL,
+        nonce      BLOB    NOT NULL,
+        ciphertext BLOB    NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX secrets_owner ON secrets (owner_kind, owner_id);
+
+    CREATE TABLE secret_aliases (
+        kind      TEXT    NOT NULL CHECK (kind IN ('item', 'project', 'todo')),
+        owner_id  INTEGER NOT NULL,
+        idx       INTEGER NOT NULL,
+        secret_id INTEGER NOT NULL,
+        PRIMARY KEY (kind, owner_id, idx)
+    );
+
+    CREATE TRIGGER secrets_item_gone AFTER DELETE ON items BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'item' AND owner_id = old.id;
+    END;
+    CREATE TRIGGER secrets_project_gone AFTER DELETE ON projects BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'project' AND owner_id = old.id;
+    END;
+    CREATE TRIGGER secrets_todo_gone AFTER DELETE ON todos BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'todo' AND owner_id = old.id;
+    END;
+"#,
+    ),
+    // What `coffer --mcp` wrote, each touched row before and after (`changes`), for the
+    // Changes place, the Trash and undo. The Inbox becomes part of it.
+    Migration::Code(add_change_log),
 ];
+
+fn add_change_log(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch(
+        r#"
+    CREATE TABLE mcp_changes (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        at        INTEGER NOT NULL,
+        client    TEXT    NOT NULL DEFAULT '',
+        tool      TEXT    NOT NULL,
+        summary   TEXT    NOT NULL,
+        undo_of   INTEGER,
+        undone_by INTEGER
+    );
+    CREATE TABLE mcp_change_rows (
+        change_id INTEGER NOT NULL REFERENCES mcp_changes (id) ON DELETE CASCADE,
+        seq       INTEGER NOT NULL,
+        kind      TEXT    NOT NULL,
+        row_id    INTEGER NOT NULL,
+        before    TEXT,
+        after     TEXT,
+        PRIMARY KEY (change_id, seq)
+    );
+    CREATE INDEX mcp_change_rows_row ON mcp_change_rows (kind, row_id);
+
+    -- "Allow MCP to create notes" became "Allow MCP to edit": consent to create isn't consent
+    -- to edit, so it starts off.
+    DELETE FROM settings WHERE key = 'mcp_create';
+"#,
+    )?;
+    // Each Inbox entry becomes the change that created it, undoable like any other.
+    let entries: Vec<(String, i64, i64)> = conn
+        .prepare("SELECT kind, id, created_at FROM inbox ORDER BY created_at, rowid")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (kind, id, at) in entries {
+        let (kind, noun, name_sql) = match kind.as_str() {
+            "project" => (
+                changes::Kind::Project,
+                "project",
+                "SELECT name FROM projects WHERE id = ?1",
+            ),
+            "folder" => (
+                changes::Kind::Folder,
+                "folder",
+                "SELECT name FROM folders WHERE id = ?1",
+            ),
+            _ => (
+                changes::Kind::Item,
+                "note",
+                "SELECT title FROM items WHERE id = ?1",
+            ),
+        };
+        let name: String = conn.query_row(name_sql, [id], |row| row.get(0))?;
+        let mut recorder = changes::Recorder::new();
+        recorder.created(kind, id);
+        let meta = changes::Meta {
+            client: String::new(),
+            tool: "create".to_string(),
+            summary: format!("created {noun} {name}"),
+            undo_of: None,
+        };
+        // Kept as long as any change: the 30 days count from now.
+        recorder.save(
+            conn,
+            &meta,
+            at.max(crate::time::now_millis() - changes::KEEP_MILLIS + 1),
+        )?;
+    }
+    conn.execute_batch(
+        "DROP TRIGGER inbox_project_gone;
+         DROP TRIGGER inbox_folder_gone;
+         DROP TRIGGER inbox_item_gone;
+         DROP TABLE inbox;",
+    )?;
+    Ok(())
+}
 
 fn upgrade_secret_markers(conn: &Connection) -> AppResult<()> {
     let tables = [
@@ -198,7 +313,7 @@ fn upgrade_secret_markers(conn: &Connection) -> AppResult<()> {
         for (id, template) in rows {
             conn.execute(
                 &format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1"),
-                rusqlite::params![id, secrets::upgrade_legacy_markers(&template)],
+                rusqlite::params![id, markup::upgrade_legacy_markers(&template)],
             )?;
         }
     }
@@ -281,6 +396,7 @@ fn migrate_to(conn: &Connection, target: usize) -> AppResult<()> {
 }
 
 /// An AES-GCM ciphertext and its nonce.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecureBody {
     pub nonce: Vec<u8>,
     pub ciphertext: Vec<u8>,
@@ -494,24 +610,52 @@ mod tests {
     }
 
     #[test]
-    fn migration_8_adds_the_inbox() {
+    fn migration_9_keeps_sealed_lists_readable_until_the_upgrade() {
         let conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", true).unwrap();
-        migrate_to(&conn, 7).unwrap();
+        migrate_to(&conn, 8).unwrap();
         conn.execute_batch(
-            "INSERT INTO projects (id, name, created_at, updated_at) VALUES (1, 'Acme', 0, 0);",
+            "INSERT INTO projects (id, name, readme, readme_nonce, readme_ciphertext, created_at,
+             updated_at) VALUES (1, 'Acme', 'root `!0!`', x'01', x'02', 0, 0);",
         )
         .unwrap();
 
         migrate(&conn).unwrap();
 
-        assert!(inbox::list(&conn).unwrap().is_empty());
-        let acme = pins::PinRef {
-            kind: pins::PinKind::Project,
-            id: 1,
-        };
-        inbox::add(&conn, acme, 1).unwrap();
-        assert_eq!(inbox::list(&conn).unwrap(), vec![acme]);
-        assert_eq!(projects::list(&conn).unwrap().len(), 1);
+        let (template, spans) = secrets::load(&conn, secrets::Owner::Project(1)).unwrap();
+        assert_eq!(template, "root `!0!`");
+        assert!(matches!(spans, Some(secrets::Spans::Legacy(_))));
+        assert!(projects::get(&conn, 1).unwrap().has_secrets);
+        assert_eq!(secrets::legacy(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migration_10_turns_the_inbox_into_changes() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate_to(&conn, 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES (1, 'Acme', 0, 0);
+             INSERT INTO inbox (kind, id, created_at) VALUES ('project', 1, 5);
+             INSERT INTO settings (key, value) VALUES ('mcp_create', 'true');",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let list = changes::list(&conn, 10).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].summary, "created project Acme");
+        assert!(!settings::load(&conn).unwrap().mcp_edit);
+        let inbox: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'inbox%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(inbox, 0);
+        changes::undo(&conn, list[0].id, false, "Coffer", 10).unwrap();
+        assert!(projects::list(&conn).unwrap().is_empty());
     }
 }

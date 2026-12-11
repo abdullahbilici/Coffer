@@ -6,16 +6,17 @@ use rusqlite::{Connection, params};
 
 use super::{
     SecureBody,
-    items::{Body, all_tags, body_columns},
+    items::{Body, all_tags, store_body},
+    secrets::{self as stored, Owner, Spans},
 };
 use crate::error::{AppError, AppResult};
 
 pub struct ProjectRow {
     pub id: i64,
     pub name: String,
-    /// With `readme_secrets`, a `` `!0!` ``-marker template.
+    /// With `readme_secrets`, a positional `` `!0!` ``-marker template.
     pub readme: String,
-    pub readme_secrets: Option<SecureBody>,
+    pub readme_secrets: Option<Spans>,
     pub pin_order: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -47,9 +48,9 @@ pub struct TodoRow {
     pub project_id: Option<i64>,
     pub item_id: Option<i64>,
     pub title: String,
-    /// With `secrets`, a `` `!0!` ``-marker template.
+    /// With `secrets`, a positional `` `!0!` ``-marker template.
     pub description: String,
-    pub secrets: Option<SecureBody>,
+    pub secrets: Option<Spans>,
     pub due_date: Option<String>,
     pub done: bool,
     pub created_at: i64,
@@ -90,6 +91,24 @@ fn corrupted() -> AppError {
     AppError::Crypto("Corrupted note".to_string())
 }
 
+impl VaultRows {
+    /// Drops every secret record's id, so storing these rows adds new records instead of
+    /// taking over the vault's own.
+    pub fn forget_secret_ids(&mut self) {
+        for p in &mut self.projects {
+            p.readme_secrets = p.readme_secrets.as_ref().map(Spans::fresh);
+        }
+        for i in &mut self.items {
+            if let Body::Inline { secrets, .. } = &mut i.body {
+                *secrets = secrets.fresh();
+            }
+        }
+        for t in &mut self.todos {
+            t.secrets = t.secrets.as_ref().map(Spans::fresh);
+        }
+    }
+}
+
 pub fn is_empty(conn: &Connection) -> AppResult<bool> {
     Ok(conn.query_row(
         "SELECT NOT EXISTS (SELECT 1 FROM projects) AS empty",
@@ -99,7 +118,7 @@ pub fn is_empty(conn: &Connection) -> AppResult<bool> {
 }
 
 pub fn dump(conn: &Connection) -> AppResult<VaultRows> {
-    let projects = conn
+    let projects: Vec<ProjectRow> = conn
         .prepare(
             "SELECT id, name, readme, readme_nonce, readme_ciphertext, pin_order, created_at,
              updated_at FROM projects ORDER BY id",
@@ -109,13 +128,25 @@ pub fn dump(conn: &Connection) -> AppResult<VaultRows> {
                 id: row.get("id")?,
                 name: row.get("name")?,
                 readme: row.get("readme")?,
-                readme_secrets: sealed(row.get("readme_nonce")?, row.get("readme_ciphertext")?),
+                readme_secrets: sealed(row.get("readme_nonce")?, row.get("readme_ciphertext")?)
+                    .map(Spans::Legacy),
                 pin_order: row.get("pin_order")?,
                 created_at: row.get("created_at")?,
                 updated_at: row.get("updated_at")?,
             })
         })?
         .collect::<Result<_, _>>()?;
+    let projects = projects
+        .into_iter()
+        .map(|mut p| {
+            let legacy = match p.readme_secrets.take() {
+                Some(Spans::Legacy(sealed)) => Some(sealed),
+                _ => None,
+            };
+            (p.readme, p.readme_secrets) = stored::read(conn, p.readme, legacy)?;
+            Ok(p)
+        })
+        .collect::<AppResult<_>>()?;
 
     let folders = conn
         .prepare(
@@ -148,8 +179,10 @@ pub fn dump(conn: &Connection) -> AppResult<VaultRows> {
         let secrets = sealed(row.get("nonce")?, row.get("ciphertext")?);
         let body = match (secure, text, secrets) {
             (true, _, Some(sealed)) => Body::Secure(sealed),
-            (false, Some(template), Some(secrets)) => Body::Inline { template, secrets },
-            (false, Some(text), None) => Body::Plain(text),
+            (false, Some(text), legacy) => match stored::read(conn, text, legacy)? {
+                (template, Some(secrets)) => Body::Inline { template, secrets },
+                (text, None) => Body::Plain(text),
+            },
             _ => return Err(corrupted()),
         };
         items.push(ItemRow {
@@ -165,7 +198,7 @@ pub fn dump(conn: &Connection) -> AppResult<VaultRows> {
         });
     }
 
-    let todos = conn
+    let todos: Vec<TodoRow> = conn
         .prepare(
             "SELECT id, project_id, item_id, title, description, nonce, ciphertext, due_date, done,
              created_at, updated_at FROM todos ORDER BY id",
@@ -177,7 +210,7 @@ pub fn dump(conn: &Connection) -> AppResult<VaultRows> {
                 item_id: row.get("item_id")?,
                 title: row.get("title")?,
                 description: row.get("description")?,
-                secrets: sealed(row.get("nonce")?, row.get("ciphertext")?),
+                secrets: sealed(row.get("nonce")?, row.get("ciphertext")?).map(Spans::Legacy),
                 due_date: row.get("due_date")?,
                 done: row.get("done")?,
                 created_at: row.get("created_at")?,
@@ -185,6 +218,17 @@ pub fn dump(conn: &Connection) -> AppResult<VaultRows> {
             })
         })?
         .collect::<Result<_, _>>()?;
+    let todos = todos
+        .into_iter()
+        .map(|mut t| {
+            let legacy = match t.secrets.take() {
+                Some(Spans::Legacy(sealed)) => Some(sealed),
+                _ => None,
+            };
+            (t.description, t.secrets) = stored::read(conn, t.description, legacy)?;
+            Ok(t)
+        })
+        .collect::<AppResult<_>>()?;
 
     let mut prices: HashMap<i64, Vec<(String, i64)>> = HashMap::new();
     let mut stmt = conn.prepare(
@@ -241,24 +285,23 @@ pub fn replace(conn: &Connection, rows: &VaultRows) -> AppResult<()> {
     // General todos and personal payments belong to no project, so the cascade misses them.
     tx.execute("DELETE FROM todos", [])?;
     tx.execute("DELETE FROM payments", [])?;
-    // Cascades to folders, items, tags and project todos and payments.
+    // Cascades to folders, items, tags and project todos and payments; triggers take secrets.
     tx.execute("DELETE FROM projects", [])?;
+    tx.execute("DELETE FROM secret_aliases", [])?;
 
     for p in &rows.projects {
-        let secrets = p.readme_secrets.as_ref();
         tx.execute(
-            "INSERT INTO projects (id, name, readme, readme_nonce, readme_ciphertext, pin_order,
-             created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                p.id,
-                p.name,
-                p.readme,
-                secrets.map(|s| &s.nonce),
-                secrets.map(|s| &s.ciphertext),
-                p.pin_order,
-                p.created_at,
-                p.updated_at
-            ],
+            "INSERT INTO projects (id, name, pin_order, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![p.id, p.name, p.pin_order, p.created_at, p.updated_at],
+        )?;
+        let owner = Owner::Project(p.id);
+        stored::store(
+            &tx,
+            owner,
+            &p.readme,
+            p.readme_secrets.as_ref(),
+            p.updated_at,
         )?;
     }
     for f in &rows.folders {
@@ -277,49 +320,42 @@ pub fn replace(conn: &Connection, rows: &VaultRows) -> AppResult<()> {
     }
     let mut tag_stmt = tx.prepare("INSERT INTO item_tags (item_id, tag) VALUES (?1, ?2)")?;
     for i in &rows.items {
-        let (secure, text, nonce, ciphertext) = body_columns(&i.body);
         tx.execute(
-            "INSERT INTO items (id, project_id, folder_id, title, secure, body, nonce, ciphertext,
-             pin_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO items (id, project_id, folder_id, title, secure, body, pin_order,
+             created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 0, '', ?5, ?6, ?7)",
             params![
                 i.id,
                 i.project_id,
                 i.folder_id,
                 i.title,
-                secure,
-                text,
-                nonce,
-                ciphertext,
                 i.pin_order,
                 i.created_at,
                 i.updated_at
             ],
         )?;
+        store_body(&tx, i.id, &i.body, i.updated_at)?;
         for tag in &i.tags {
             tag_stmt.execute(params![i.id, tag])?;
         }
     }
     drop(tag_stmt);
     for t in &rows.todos {
-        let secrets = t.secrets.as_ref();
         tx.execute(
-            "INSERT INTO todos (id, project_id, item_id, title, description, nonce, ciphertext,
-             due_date, done, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO todos (id, project_id, item_id, title, due_date, done, created_at,
+             updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 t.id,
                 t.project_id,
                 t.item_id,
                 t.title,
-                t.description,
-                secrets.map(|s| &s.nonce),
-                secrets.map(|s| &s.ciphertext),
                 t.due_date,
                 t.done,
                 t.created_at,
                 t.updated_at
             ],
         )?;
+        let owner = Owner::Todo(t.id);
+        stored::store(&tx, owner, &t.description, t.secrets.as_ref(), t.updated_at)?;
     }
     let mut price_stmt = tx.prepare(
         "INSERT INTO payment_prices (payment_id, effective_date, amount) VALUES (?1, ?2, ?3)",
