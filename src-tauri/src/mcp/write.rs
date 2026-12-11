@@ -1230,12 +1230,18 @@ fn delete(cx: &mut Cx, args: &Value) -> ToolResult<Done> {
         return Err(Fail::invalid("targets is required."));
     }
     let mut gone = Vec::new();
+    let mut held = Vec::new();
     let resolved: Vec<Target> = targets
         .iter()
         .map(|t| resolve(cx.v, t))
         .collect::<ToolResult<_>>()?;
     for target in resolved {
         gone.push(label(cx.v, target));
+        held.push(format!(
+            "- {} · {}",
+            label(cx.v, target),
+            contents(cx.v, target)
+        ));
         // Something inside a project or folder deleted in this same call went with it.
         let inside = |cx: &Cx, kind: Kind, id: i64| {
             cx.rec.knows(kind, id)
@@ -1271,11 +1277,129 @@ fn delete(cx: &mut Cx, args: &Value) -> ToolResult<Done> {
     Ok(Done {
         summary: format!("deleted {}", gone.join(", ")),
         show: Show::Text(format!(
-            "In Coffer's Trash for 30 days: {}. Undo this change to bring it back.",
-            gone.join(", ")
+            "In Coffer's Trash for 30 days, with what it held:\n{}\nUndo this change to bring it \
+back.",
+            held.join("\n")
         )),
         notes: Vec::new(),
     })
+}
+
+fn plural(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What a deleted thing held, so a mistaken delete shows: a note's fields with their secrets,
+/// a folder's or project's contents.
+fn contents(v: &Vault, target: Target) -> String {
+    let inside = |project: i64, folder: Option<i64>| {
+        let notes: Vec<&super::view::Note> = v
+            .notes
+            .iter()
+            .filter(|n| n.project_id == project && folder.is_none_or(|f| v.within(n.folder_id, f)))
+            .collect();
+        let folders = v
+            .folders
+            .iter()
+            .filter(|f| {
+                f.project_id == project
+                    && folder.is_none_or(|top| f.id != top && v.within(Some(f.id), top))
+            })
+            .count();
+        let secrets: usize = notes
+            .iter()
+            .map(|n| n.text.as_ref().map_or(1, |t| t.handles.len()))
+            .sum();
+        let titles: Vec<&str> = notes.iter().take(8).map(|n| n.title.as_str()).collect();
+        let mut text = format!(
+            "{}, {}, {} inside",
+            plural(notes.len(), "note"),
+            plural(folders, "folder"),
+            plural(secrets, "secret")
+        );
+        if !titles.is_empty() {
+            text.push_str(&format!(
+                ": {}{}",
+                titles.join(", "),
+                if notes.len() > titles.len() {
+                    ", …"
+                } else {
+                    ""
+                }
+            ));
+        }
+        text
+    };
+    match target {
+        Target::Note(id) => match v.note(id) {
+            None => String::new(),
+            Some(n) => match &n.text {
+                None => format!("secure text [n{id}]"),
+                Some(text) => {
+                    let shown = text.shown();
+                    let fields: Vec<String> = shown
+                        .lines()
+                        .filter_map(|line| {
+                            let (label, value) = line.split_once(':')?;
+                            let label = label.trim().trim_start_matches(['-', '*', '#', ' ']);
+                            if label.is_empty() || label.len() > 40 || label.contains('`') {
+                                return None;
+                            }
+                            let handles: Vec<&str> = text
+                                .handles
+                                .iter()
+                                .filter(|h| value.contains(h.as_str()))
+                                .map(String::as_str)
+                                .collect();
+                            Some(match (handles.is_empty(), value.contains("`!!`")) {
+                                (false, _) => format!("{label} {}", handles.join(" ")),
+                                (true, true) => format!("{label} (empty secret)"),
+                                (true, false) => label.to_string(),
+                            })
+                        })
+                        .collect();
+                    if !fields.is_empty() {
+                        format!("held {}", fields.join(", "))
+                    } else if shown.trim().is_empty() {
+                        "empty".to_string()
+                    } else {
+                        format!("{} lines of text", shown.lines().count())
+                    }
+                }
+            },
+        },
+        Target::Folder(id) => match v.folder(id) {
+            Some(f) => inside(f.project_id, Some(id)),
+            None => String::new(),
+        },
+        Target::Project(id) => {
+            let todos = v
+                .todos
+                .iter()
+                .filter(|t| t.row.project_id == Some(id))
+                .count();
+            let payments = v
+                .payments
+                .iter()
+                .filter(|p| p.project_id == Some(id))
+                .count();
+            format!(
+                "{}, {}, {}",
+                inside(id, None),
+                plural(todos, "todo"),
+                plural(payments, "payment")
+            )
+        }
+        Target::Todo(id) => v.todo(id).map_or(String::new(), |t| {
+            let handles = &t.description.handles;
+            if handles.is_empty() {
+                "no secrets".to_string()
+            } else {
+                format!("secrets {}", handles.join(" "))
+            }
+        }),
+        Target::Payment(id) => v.payment(id).map_or(String::new(), |p| v.payment_line(p)),
+    }
 }
 
 // undo
@@ -1709,7 +1833,11 @@ mod tests {
         let conn = sample_fresh;
         assert_eq!(project.unwrap_err().kind, "invalid");
 
-        round_trip(&conn, "delete", json!({ "targets": ["note:1"] }));
+        let note = round_trip(&conn, "delete", json!({ "targets": ["note:1"] }));
+        assert!(
+            note.contains("- note:1 Skyline/Servers/Nimbus server · held Host, User, Password [s2], Key [s3], Panel password (empty secret)"),
+            "{note}"
+        );
         round_trip(
             &conn,
             "delete",
@@ -1717,6 +1845,14 @@ mod tests {
         );
         let out = round_trip(&conn, "delete", json!({ "targets": ["Skyline", "todo:1"] }));
         assert!(out.contains("In Coffer's Trash for 30 days"), "{out}");
+        assert!(
+            out.contains("- project:1 Skyline · 1 note, 0 folders, 1 secret inside: Deploy key"),
+            "{out}"
+        );
+        assert!(
+            out.contains("- todo:1 Renew SSL on Nimbus · secrets [s4]"),
+            "{out}"
+        );
         write(&conn, "delete", json!({ "targets": ["Demo"] })).unwrap();
         let v = Vault::load(&conn, TODAY).unwrap();
         let trash = log::run(&conn, &v, &json!({ "trash": true })).unwrap();
