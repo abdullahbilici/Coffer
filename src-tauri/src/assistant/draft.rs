@@ -1657,7 +1657,7 @@ impl Writer<'_, '_> {
 }
 
 /// Labels that always mean a secret, in English and Turkish.
-fn names_secret(label: &str) -> bool {
+pub(crate) fn names_secret(label: &str) -> bool {
     const PARTS: [&str; 12] = [
         "password",
         "passwd",

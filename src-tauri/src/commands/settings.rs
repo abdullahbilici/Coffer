@@ -65,6 +65,13 @@ pub fn set_mcp_access(state: State<AppState>, on: bool) -> AppResult<()> {
     settings::set_mcp_access(&conn, on)
 }
 
+#[tauri::command]
+pub fn set_mcp_create(state: State<AppState>, on: bool) -> AppResult<()> {
+    let conn = state.db();
+    state.session().require_unlocked()?;
+    settings::set_mcp_create(&conn, on)
+}
+
 /// The command that registers this binary with Claude Code.
 #[tauri::command]
 pub fn mcp_command(state: State<AppState>) -> AppResult<String> {

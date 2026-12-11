@@ -6,7 +6,11 @@ use super::{
     sealing::{open, seal, seal_inline},
 };
 use crate::{
-    db::items::{self, Body, Encrypted, Item, ItemRecord, ItemSummary},
+    db::{
+        inbox,
+        items::{self, Body, Encrypted, Item, ItemRecord, ItemSummary},
+        pins::{PinKind, PinRef},
+    },
     error::AppResult,
     state::AppState,
     time::now_millis,
@@ -94,7 +98,15 @@ pub fn move_item(
     state.session().require_unlocked()?;
     let conn = state.db();
     ensure_folder_in_project(&conn, folder_id, project_id)?;
-    items::move_to(&conn, id, project_id, folder_id, now_millis())
+    items::move_to(&conn, id, project_id, folder_id, now_millis())?;
+    // Moving something out of the Inbox is accepting it.
+    inbox::remove(
+        &conn,
+        PinRef {
+            kind: PinKind::Item,
+            id,
+        },
+    )
 }
 
 #[tauri::command]

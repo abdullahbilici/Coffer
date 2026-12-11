@@ -1,5 +1,6 @@
 pub mod conversations;
 pub mod folders;
+pub mod inbox;
 pub mod items;
 pub mod payments;
 pub mod pins;
@@ -160,6 +161,28 @@ const MIGRATIONS: &[Migration] = &[
     CREATE INDEX conversation_messages_conversation ON conversation_messages (conversation_id);
 "#,
     ),
+    // What `coffer --mcp` created, until the owner accepts or moves it. Rows go with what
+    // they point at (cascades fire these triggers too).
+    Migration::Sql(
+        r#"
+    CREATE TABLE inbox (
+        kind       TEXT    NOT NULL CHECK (kind IN ('project', 'folder', 'item')),
+        id         INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, id)
+    );
+
+    CREATE TRIGGER inbox_project_gone AFTER DELETE ON projects BEGIN
+        DELETE FROM inbox WHERE kind = 'project' AND id = old.id;
+    END;
+    CREATE TRIGGER inbox_folder_gone AFTER DELETE ON folders BEGIN
+        DELETE FROM inbox WHERE kind = 'folder' AND id = old.id;
+    END;
+    CREATE TRIGGER inbox_item_gone AFTER DELETE ON items BEGIN
+        DELETE FROM inbox WHERE kind = 'item' AND id = old.id;
+    END;
+"#,
+    ),
 ];
 
 fn upgrade_secret_markers(conn: &Connection) -> AppResult<()> {
@@ -197,15 +220,25 @@ pub fn open(path: &Path) -> AppResult<Connection> {
 /// Opens an existing vault that this connection can never write: no migrations, no schema
 /// changes. A vault the app hasn't migrated yet is refused rather than misread.
 pub fn open_read_only(path: &Path) -> AppResult<Connection> {
+    let conn = open_existing(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.pragma_update(None, "query_only", true)?;
+    Ok(conn)
+}
+
+/// Opens an existing vault to add rows to it, for `coffer --mcp`'s create tools: no
+/// migrations, and a vault at another schema version is refused.
+pub fn open_writer(path: &Path) -> AppResult<Connection> {
+    let conn = open_existing(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(conn)
+}
+
+fn open_existing(path: &Path, mode: OpenFlags) -> AppResult<Connection> {
     if !path.exists() {
         return Err(AppError::File(format!("No vault at {}", path.display())));
     }
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let conn = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
-    conn.pragma_update(None, "query_only", true)?;
     let applied: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     match applied.cmp(&(MIGRATIONS.len() as i64)) {
         std::cmp::Ordering::Equal => Ok(conn),
@@ -453,5 +486,27 @@ mod tests {
             })
             .unwrap();
         assert_eq!(orphans, 0);
+    }
+
+    #[test]
+    fn migration_8_adds_the_inbox() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate_to(&conn, 7).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES (1, 'Acme', 0, 0);",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        assert!(inbox::list(&conn).unwrap().is_empty());
+        let acme = pins::PinRef {
+            kind: pins::PinKind::Project,
+            id: 1,
+        };
+        inbox::add(&conn, acme, 1).unwrap();
+        assert_eq!(inbox::list(&conn).unwrap(), vec![acme]);
+        assert_eq!(projects::list(&conn).unwrap().len(), 1);
     }
 }

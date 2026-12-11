@@ -4,6 +4,7 @@ use tauri::State;
 use crate::{
     db::{
         folders::{self, Folder},
+        inbox,
         items::{self, ItemSummary},
         payments::{self, Payment},
         pins::{self, PinRef},
@@ -24,8 +25,21 @@ pub struct Tree {
     items: Vec<ItemSummary>,
     /// Pinned projects, folders and items in the user's order.
     pins: Vec<PinRef>,
+    /// What `coffer --mcp` created and the owner hasn't accepted or moved yet.
+    inbox: Vec<PinRef>,
     todos: Vec<Todo>,
     payments: Vec<Payment>,
+}
+
+/// Takes entries out of the Inbox: the owner keeps them where they are.
+#[tauri::command]
+pub fn accept_inbox(state: State<AppState>, entries: Vec<PinRef>) -> AppResult<()> {
+    let conn = state.db();
+    state.session().require_unlocked()?;
+    for entry in entries {
+        inbox::remove(&conn, entry)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -37,6 +51,7 @@ pub fn get_tree(state: State<AppState>) -> AppResult<Tree> {
         folders: folders::list(&conn)?,
         items: items::list(&conn)?,
         pins: pins::list(&conn)?,
+        inbox: inbox::list(&conn)?,
         todos: todos::list(&conn)?,
         payments: payments::list(&conn)?,
     })

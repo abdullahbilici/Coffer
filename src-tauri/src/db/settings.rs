@@ -24,6 +24,7 @@ const ASSISTANT_KEY_SET: &str = "assistant_key_set";
 const ASSISTANT_KEEP_ALIVE: &str = "assistant_keep_alive_secs";
 const ASSISTANT_ENABLED: &str = "assistant_enabled";
 const MCP_ACCESS: &str = "mcp_access";
+const MCP_CREATE: &str = "mcp_create";
 const CAPTURE_SHORTCUT: &str = "capture_shortcut";
 
 /// Stored for an optional duration that is switched off ("until screen locks", "never").
@@ -53,6 +54,9 @@ pub struct Settings {
     pub assistant: AssistantSettings,
     /// `coffer --mcp` may answer an MCP client. Off by default.
     pub mcp_access: bool,
+    /// While MCP access is on, `coffer --mcp` may also create projects, folders and notes (into
+    /// the Inbox; never editing anything). Off by default.
+    pub mcp_create: bool,
     /// The global shortcut that opens quick capture, as the global-shortcut plugin parses it.
     /// `None`: switched off.
     pub capture_shortcut: Option<String>,
@@ -177,6 +181,7 @@ pub fn load(conn: &Connection) -> AppResult<Settings> {
             keep_alive_secs: get_secs(conn, ASSISTANT_KEEP_ALIVE, DEFAULT_KEEP_ALIVE)?,
         },
         mcp_access: mcp_access(conn)?,
+        mcp_create: mcp_create(conn)?,
         capture_shortcut: capture_shortcut(conn)?,
     })
 }
@@ -247,6 +252,14 @@ pub fn set_mcp_access(conn: &Connection, on: bool) -> AppResult<()> {
     set_flag(conn, MCP_ACCESS, on)
 }
 
+pub fn mcp_create(conn: &Connection) -> AppResult<bool> {
+    get_flag(conn, MCP_CREATE, false)
+}
+
+pub fn set_mcp_create(conn: &Connection, on: bool) -> AppResult<()> {
+    set_flag(conn, MCP_CREATE, on)
+}
+
 pub fn capture_shortcut(conn: &Connection) -> AppResult<Option<String>> {
     Ok(match get(conn, CAPTURE_SHORTCUT)? {
         None => Some(DEFAULT_CAPTURE_SHORTCUT.to_string()),
@@ -279,7 +292,7 @@ mod tests {
         assert!(settings.assistant.context.is_empty() && !settings.assistant.has_api_key);
         assert_eq!(settings.assistant.keep_alive_secs, Some(DEFAULT_KEEP_ALIVE));
         assert!(!settings.assistant.enabled);
-        assert!(!settings.mcp_access);
+        assert!(!settings.mcp_access && !settings.mcp_create);
         assert_eq!(
             settings.capture_shortcut.as_deref(),
             Some(DEFAULT_CAPTURE_SHORTCUT)

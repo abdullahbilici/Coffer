@@ -3,6 +3,11 @@
 //! read-only connection and never touches the Keychain, Touch ID or the session, so it holds no
 //! key and cannot decrypt anything: secrets only ever appear as handles. It answers only while
 //! "Allow MCP access" is on, checked on every request so switching it off takes effect at once.
+//!
+//! With "Allow MCP to create notes" on as well, it may also create projects, folders and notes
+//! (`create`): plain text into the Inbox, never an edit and never a secret value.
+
+mod create;
 
 use std::{
     io::{self, BufRead, Write},
@@ -36,15 +41,29 @@ const UNAVAILABLE: i64 = -32001;
 
 const ACCESS_OFF: &str =
     "MCP access is off. Turn on Allow MCP access in Coffer's Settings, under Integrations.";
+const CREATE_OFF: &str = "Creating notes is off. Turn on Allow MCP to create notes in Coffer's \
+Settings, under Integrations.";
 
-const INSTRUCTIONS: &str = "Coffer is the user's local vault of projects, notes, todos and \
-payments. Access is read-only. Secret values are never available here: they appear as handles \
-such as [n12.0] (a secret in note 12), [p3.0] (in project 3's overview), [t4.0] (in todo 4) or \
-[n12] (a whole secret note). To use one, the user reveals or copies it in Coffer.";
+const INSTRUCTIONS: &str = "Coffer is the owner's local vault of projects, notes, todos and \
+payments.
+- Search Coffer before answering anything about credentials, logins, servers, hosts, keys, \
+tokens, payments or todos.
+- Secret values never reach you: they are handles like [n12.0] (a secret in note 12), [p3.0] \
+(project 3's overview), [t4.0] (todo 4) or [n12] (a whole secret note), each with a \
+coffer://secret/... link. Answer with the handle, the note's path and that link; the owner \
+reveals or copies the value in Coffer.
+- Never ask the owner to paste a secret, and never write a secret value into files, commits \
+or messages.
+- If creating is on, create_* tools add new projects, folders and notes to the owner's Inbox. \
+They never change what exists. Leave an empty secret `!!` where a value goes; the owner \
+fills it in Coffer.";
 
 /// Runs the server until stdin closes. Returns the process exit code.
 pub fn serve() -> i32 {
-    let mut server = Server::new(|| db::open_read_only(&vault_path()?));
+    let mut server = Server::new(
+        || db::open_read_only(&vault_path()?),
+        || db::open_writer(&vault_path()?),
+    );
     match run(&mut server, io::stdin().lock(), io::stdout().lock()) {
         Ok(()) => 0,
         Err(e) => {
@@ -123,14 +142,20 @@ impl RpcError {
 
 struct Server {
     open: Box<dyn Fn() -> AppResult<Connection>>,
+    /// For create tools only, opened per call.
+    open_writer: Box<dyn Fn() -> AppResult<Connection>>,
     /// Opened on the first request that needs it, and again after a failure.
     conn: Option<Connection>,
 }
 
 impl Server {
-    fn new(open: impl Fn() -> AppResult<Connection> + 'static) -> Self {
+    fn new(
+        open: impl Fn() -> AppResult<Connection> + 'static,
+        open_writer: impl Fn() -> AppResult<Connection> + 'static,
+    ) -> Self {
         Self {
             open: Box::new(open),
+            open_writer: Box::new(open_writer),
             conn: None,
         }
     }
@@ -175,18 +200,30 @@ impl Server {
                 }))
             }
             "tools/list" => {
-                self.vault()?;
-                let list: Vec<Value> = tools::catalog()
-                    .into_iter()
-                    .map(|spec| {
-                        json!({
-                            "name": spec.name,
-                            "description": spec.description,
-                            "inputSchema": spec.parameters,
-                            "annotations": { "readOnlyHint": true, "openWorldHint": false },
-                        })
+                let creating = self.creating()?;
+                let describe = |spec: tools::Spec, read_only: bool| {
+                    json!({
+                        "name": spec.name,
+                        "description": spec.description,
+                        "inputSchema": spec.parameters,
+                        "annotations": {
+                            "readOnlyHint": read_only,
+                            "destructiveHint": false,
+                            "openWorldHint": false,
+                        },
                     })
+                };
+                let mut list: Vec<Value> = tools::catalog()
+                    .into_iter()
+                    .map(|spec| describe(spec, true))
                     .collect();
+                if creating {
+                    list.extend(
+                        create::catalog()
+                            .into_iter()
+                            .map(|spec| describe(spec, false)),
+                    );
+                }
                 Ok(json!({ "tools": list }))
             }
             "tools/call" => {
@@ -194,32 +231,42 @@ impl Server {
                     .get("name")
                     .and_then(Value::as_str)
                     .ok_or_else(|| RpcError::new(INVALID_PARAMS, "name is required"))?;
+                let args = match params.get("arguments") {
+                    None | Some(Value::Null) => json!({}),
+                    Some(args) => args.clone(),
+                };
+                if create::is_create_tool(name) {
+                    if !self.creating()? {
+                        return Err(RpcError::new(UNAVAILABLE, CREATE_OFF));
+                    }
+                    let conn = (self.open_writer)()
+                        .map_err(|e| RpcError::new(UNAVAILABLE, e.to_string()))?;
+                    return Ok(tool_result(create::run(&conn, name, &args)));
+                }
                 if !tools::catalog().iter().any(|spec| spec.name == name) {
                     return Err(RpcError::new(
                         INVALID_PARAMS,
                         format!("Unknown tool {name}"),
                     ));
                 }
-                let args = match params.get("arguments") {
-                    None | Some(Value::Null) => json!({}),
-                    Some(args) => args.clone(),
-                };
                 let conn = self.vault()?;
                 let text = read(conn, |conn| {
                     tools::run(conn, &local_today("yyyy-MM-dd"), name, &args)
                 })
                 .map_err(|e| RpcError::new(UNAVAILABLE, e.to_string()))?;
-                let text = links::annotate(&text);
-                Ok(json!({
-                    "content": [{ "type": "text", "text": text }],
-                    "isError": text.starts_with("Error:"),
-                }))
+                Ok(tool_result(links::annotate(&text)))
             }
             _ => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("Method not found: {method}"),
             )),
         }
+    }
+
+    /// Whether create tools may run: access on, and creating on too.
+    fn creating(&mut self) -> Result<bool, RpcError> {
+        let conn = self.vault()?;
+        settings::mcp_create(conn).map_err(|e| RpcError::new(UNAVAILABLE, e.to_string()))
     }
 
     /// The open vault, if access is on.
@@ -239,6 +286,13 @@ impl Server {
             }
         }
     }
+}
+
+fn tool_result(text: String) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "isError": text.starts_with("Error:"),
+    })
 }
 
 /// Runs `f` in one read transaction, so a tool sees the vault as it was at a single moment even
@@ -267,7 +321,7 @@ mod tests {
     use crate::{
         commands::sealing::{seal_inline_with, seal_with},
         db::{
-            folders,
+            folders, inbox,
             items::{self, Body, ItemRecord},
             payments::{self, PaymentRecord},
             projects,
@@ -301,8 +355,11 @@ mod tests {
         }
 
         fn server(&self) -> Server {
-            let path = self.0.clone();
-            Server::new(move || db::open_read_only(&path))
+            let (path, writer) = (self.0.clone(), self.0.clone());
+            Server::new(
+                move || db::open_read_only(&path),
+                move || db::open_writer(&writer),
+            )
         }
 
         fn allow(&self, on: bool) {
@@ -523,9 +580,58 @@ mod tests {
     }
 
     #[test]
+    fn creating_needs_its_own_switch() {
+        let vault = TempVault::new("create");
+        vault.allow(true);
+        let mut server = vault.server();
+        let names = |response: &Value| -> Vec<String> {
+            response["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let note = json!({ "project": "Acme Corp", "title": "Stripe", "body": "Password: `!!`" });
+        let off = exchange(
+            &mut server,
+            &[
+                request(1, "tools/list", json!({})),
+                call(2, "create_note", note.clone()),
+            ],
+        );
+        assert!(!names(&off[0]).iter().any(|n| n.starts_with("create_")));
+        assert_eq!(off[1]["error"]["message"], CREATE_OFF);
+        assert!(inbox::list(&vault.writer()).unwrap().is_empty());
+
+        settings::set_mcp_create(&vault.writer(), true).unwrap();
+        let on = exchange(
+            &mut server,
+            &[
+                request(3, "tools/list", json!({})),
+                call(4, "create_note", note.clone()),
+                call(5, "search", json!({ "query": "Stripe" })),
+            ],
+        );
+        assert!(names(&on[0]).contains(&"create_note".to_string()));
+        assert!(text(&on[1]).contains("coffer://note/3"), "{}", text(&on[1]));
+        assert!(text(&on[2]).contains("Stripe"));
+        assert_eq!(inbox::list(&vault.writer()).unwrap().len(), 1);
+
+        // Access off cuts creating off too.
+        vault.allow(false);
+        let off = exchange(&mut server, &[call(6, "create_note", note)]);
+        assert_eq!(off[0]["error"]["message"], ACCESS_OFF);
+    }
+
+    #[test]
     fn missing_or_old_vault_is_an_error() {
         let path = std::env::temp_dir().join(format!("coffer-mcp-{}-none.db", std::process::id()));
-        let mut server = Server::new(move || db::open_read_only(&path));
+        let writer = path.clone();
+        let mut server = Server::new(
+            move || db::open_read_only(&path),
+            move || db::open_writer(&writer),
+        );
         let responses = exchange(&mut server, &[request(1, "initialize", json!({}))]);
         assert_eq!(responses[0]["error"]["code"], UNAVAILABLE);
         assert!(
@@ -590,7 +696,7 @@ mod tests {
 
     #[test]
     fn identifier_matches_the_app() {
-        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
         assert_eq!(config["identifier"], IDENTIFIER);
     }
 }
