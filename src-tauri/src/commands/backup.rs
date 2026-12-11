@@ -1,4 +1,8 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
@@ -119,7 +123,20 @@ pub async fn restore_backup(
     passphrase: String,
 ) -> AppResult<()> {
     let passphrase = Zeroizing::new(passphrase);
-    let json = blocking(move || backup::open_file(&fs::read(path)?, &passphrase)).await?;
+    let backup_dir = settings::load(&state.db())?.backup;
+    // The snapshot of the vault as it was goes to the backup folder, else next to the file.
+    let snapshot_dir = match backup_dir.configured.then_some(backup_dir.dir).flatten() {
+        Some(dir) => PathBuf::from(dir),
+        None => Path::new(&path)
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| AppError::Invalid("Choose a backup file".to_string()))?,
+    };
+    let (json, snapshot_key) = blocking(move || {
+        let json = backup::open_file(&fs::read(path)?, &passphrase)?;
+        Ok((json, backup::snapshot_key(&passphrase)?))
+    })
+    .await?;
     if !state.session().is_unlocked() {
         let key = authenticated_key("restore your Coffer").await?;
         open_window_after_auth(&app, &state, key)?;
@@ -130,5 +147,8 @@ pub async fn restore_backup(
         session.require_unlocked()?;
         session.active_key()?
     };
-    backup::restore(&conn, &json, &key)
+    backup::restore(&conn, &json, &key, &snapshot_key, &snapshot_dir)?;
+    // The restored vault isn't a change of the day: it must not replace today's backup.
+    state.session().take_changed(Duration::ZERO);
+    Ok(())
 }

@@ -7,7 +7,9 @@
 
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
+    sync::Mutex,
     thread,
     time::Duration,
 };
@@ -70,6 +72,10 @@ pub const FILE_EXTENSION: &str = "coffer";
 /// command between its unlock check and its write).
 const AUTO_DELAY: Duration = Duration::from_secs(2);
 
+/// Backups are written one at a time: "Back up now", a flush on lock and the worker may
+/// otherwise write the same day's file at once.
+static WRITING: Mutex<()> = Mutex::new(());
+
 const PASSPHRASE_WORDS: usize = 6;
 const MIN_PASSPHRASE_LEN: usize = 12;
 /// EFF large wordlist (CC BY 3.0, eff.org) minus its four hyphenated words, which would clash
@@ -84,7 +90,7 @@ struct KdfParams {
 }
 
 /// A key derived from the backup passphrase, with what's needed to derive it again.
-struct BackupKey {
+pub struct BackupKey {
     params: KdfParams,
     salt: [u8; SALT_LEN],
     key: Zeroizing<[u8; KEY_LEN]>,
@@ -574,25 +580,64 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
     })
 }
 
-/// Replaces the vault with a decrypted backup.
-pub fn restore(conn: &Connection, json: &[u8], key: &VaultKey) -> AppResult<()> {
-    vault::replace(conn, &import(json, key)?)
+/// The key a "before restore" snapshot is sealed with: the backup key when one is set up, else
+/// one derived from the passphrase of the file being restored, so the snapshot always opens with
+/// a passphrase the user has. Slow (Argon2id): call it off the main thread.
+pub fn snapshot_key(passphrase: &str) -> AppResult<BackupKey> {
+    match load_key() {
+        Ok(key) => Ok(key),
+        Err(_) => BackupKey::derive(passphrase, KDF, random()?),
+    }
 }
 
-/// One file per day, in local time; later backups that day replace it.
-fn file_name() -> String {
+/// Replaces the vault with a decrypted backup. A vault that isn't empty is first written to
+/// `Coffer <today> before restore.coffer` in `snapshot_dir`; if that fails, nothing is replaced.
+pub fn restore(
+    conn: &Connection,
+    json: &[u8],
+    key: &VaultKey,
+    snapshot_key: &BackupKey,
+    snapshot_dir: &Path,
+) -> AppResult<()> {
+    let rows = import(json, key)?;
+    if !vault::is_empty(conn)? {
+        let current = export(conn, key)?;
+        let file = seal_file(&current, snapshot_key)?;
+        drop(current);
+        write_file(snapshot_dir, &file_name(Some("before restore")), &file)?;
+    }
+    vault::replace(conn, &rows)
+}
+
+/// One file per day, in local time; later backups that day replace it. A `note` names a file
+/// of its own that day, e.g. the snapshot taken before a restore.
+fn file_name(note: Option<&str>) -> String {
     let today = time::local_today("yyyy-MM-dd");
-    format!("{FILE_PREFIX} {today}.{FILE_EXTENSION}")
+    match note {
+        Some(note) => format!("{FILE_PREFIX} {today} {note}.{FILE_EXTENSION}"),
+        None => format!("{FILE_PREFIX} {today}.{FILE_EXTENSION}"),
+    }
 }
 
-/// Writes next to the target and renames, so a crash never leaves a half-written backup.
-fn write_file(dir: &Path, bytes: &[u8]) -> AppResult<PathBuf> {
+/// Writes next to the target, syncs and renames, so a crash never leaves a half-written
+/// backup. One writer at a time, each with its own partial file.
+fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
+    let _writing = WRITING.lock().expect("backup writer lock poisoned");
     fs::create_dir_all(dir)?;
-    let name = file_name();
-    let target = dir.join(&name);
-    let partial = dir.join(format!(".{name}.partial"));
-    fs::write(&partial, bytes)?;
-    fs::rename(&partial, &target)?;
+    let target = dir.join(name);
+    let tag: [u8; 4] = random()?;
+    let tag: String = tag.iter().map(|b| format!("{b:02x}")).collect();
+    let partial = dir.join(format!(".{name}.{tag}.partial"));
+    let written = (|| {
+        let mut file = fs::File::create(&partial)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&partial, &target)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    written?;
     Ok(target)
 }
 
@@ -614,8 +659,9 @@ pub fn run(app: &AppHandle, trigger: Trigger) -> AppResult<()> {
     };
     let result = load_key()
         .and_then(|key| seal_file(&json, &key))
-        .and_then(|file| write_file(Path::new(&dir), &file));
+        .and_then(|file| write_file(Path::new(&dir), &file_name(None), &file));
     drop(json);
+
     let outcome = match &result {
         Ok(_) => Ok(now_millis()),
         Err(e) => Err(e.to_string()),
@@ -785,7 +831,18 @@ mod tests {
         let target = open_in_memory();
         projects::insert(&target, "Replaced", "", 0).unwrap();
         let json = open_file(&file, "correct horse battery").unwrap();
-        restore(&target, &json, &new_key).unwrap();
+        let tag: [u8; 8] = random().unwrap();
+        let dir = std::env::temp_dir().join(format!("coffer-restore-{}", u64::from_le_bytes(tag)));
+        let snapshot_key =
+            BackupKey::derive("old passphrase", TEST_KDF, random().unwrap()).unwrap();
+        restore(&target, &json, &new_key, &snapshot_key, &dir).unwrap();
+
+        // The vault as it was is kept next to the backups, under a name of its own.
+        let snapshot = fs::read(dir.join(file_name(Some("before restore")))).unwrap();
+        let before = String::from_utf8(open_file(&snapshot, "old passphrase").unwrap().to_vec());
+        assert!(before.unwrap().contains("Replaced"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(
             export(&target, &new_key).unwrap(),
