@@ -307,9 +307,9 @@ export function App() {
       case "payments":
         return <PaymentsView tree={tree} actions={actions} />;
       case "changes":
-        return <ChangesView tree={tree} run={run} actions={actions} onSeen={setChangesSeen} />;
+        return <ChangesView {...shared} onSeen={setChangesSeen} />;
       case "trash":
-        return <ChangesView tree={tree} run={run} actions={actions} trash />;
+        return <ChangesView {...shared} trash />;
       case "empty":
         return <EmptySecretsView tree={tree} session={session} run={run} actions={actions} />;
       case "assistant":

@@ -64,7 +64,12 @@
   color: var(--color-text-secondary);
 }
 
-.entryLink:hover .entryTitle {
+.entryLink {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.entryLink:hover {
   color: var(--color-accent);
 }
 
@@ -105,14 +110,16 @@
   padding: var(--space-2) 0;
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
   user-select: text;
 }
 
 .line {
   padding: 0 var(--space-3);
-  white-space: pre;
+}
+
+/* Each line renders as markdown; keep it one line tall. */
+.line > div > * {
+  margin: 0;
 }
 
 .same {
@@ -124,23 +131,65 @@
   color: var(--color-text);
 }
 
-.add::before {
-  content: "+ ";
-}
-
 .del {
   color: var(--color-text-tertiary);
   text-decoration: line-through;
 }
 
-.del::before {
-  content: "- ";
-}
-
-.same::before {
-  content: "  ";
-}
-
 .gap {
   color: var(--color-text-tertiary);
+}
+
+/* Rows open and close by height, calmly. */
+.expander {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--duration-base) var(--ease-out),
+    opacity var(--duration-base) var(--ease-out);
+}
+
+.expanderOpen {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.expanderInner {
+  overflow: hidden;
+}
+
+.move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-tertiary);
+}
+
+.content {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.removed {
+  color: var(--color-text-secondary);
+}
+
+.entryActions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.secretMove {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+}
+
+.secretMove > div > * {
+  margin: 0;
 }

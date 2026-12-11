@@ -211,6 +211,17 @@ pub fn reveal_change_secret(
                 )));
             }
         };
+        if kind == Kind::Item && !rest.contains('.') {
+            // A secure note's whole text: the vault's, or the log's once deleted.
+            let id: i64 = rest
+                .parse()
+                .map_err(|_| AppError::Invalid(format!("Invalid secret handle: {handle}")))?;
+            let sealed = match crate::db::items::encrypted(&conn, id) {
+                Ok(crate::db::items::Encrypted::Secure(sealed)) => sealed,
+                _ => changes::logged_list(&conn, change, kind, id)?.ok_or(AppError::NotFound)?,
+            };
+            return Ok(sealing::open_with(&key, &sealed)?.to_string());
+        }
         let (id, index) = rest
             .split_once('.')
             .and_then(|(id, i)| Some((id.parse::<i64>().ok()?, i.parse::<usize>().ok()?)))

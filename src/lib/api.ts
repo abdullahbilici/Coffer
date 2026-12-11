@@ -301,6 +301,21 @@ export type ChangeView = {
   /** Something it touched changed since; undoing overwrites that. */
   drifted: boolean;
   entries: ChangeEntry[];
+  /** Secrets it moved from one text to another. */
+  secretMoves: { handle: string; from: TextRef; to: TextRef }[];
+};
+
+/** A note, project overview or todo. */
+export type TextRef = { kind: "item" | "project" | "todo"; id: number; title: string };
+
+/** One state of a changed thing: its name, where it was and its text (secrets as handles). */
+export type ChangeSnap = {
+  title: string;
+  /** Project, then folders down to where it is. */
+  place: { kind: "project" | "folder"; id: number; name: string }[];
+  /** `null` without text, or for a secure note. */
+  text: string | null;
+  secure: boolean;
 };
 
 export type ChangeEntry = {
@@ -308,6 +323,9 @@ export type ChangeEntry = {
   id: number;
   title: string;
   state: "created" | "changed" | "removed";
+  before: ChangeSnap | null;
+  after: ChangeSnap | null;
+  /** Other fields that changed, old → new. */
   fields: { label: string; before: string | null; after: string | null }[];
   lines: { op: "same" | "add" | "del" | "gap"; text: string }[];
 };
@@ -424,6 +442,9 @@ export const api = {
   /** Lets a change go for good: what it deleted leaves the Trash. */
   forgetChange: (id: number) => invoke<void>("forget_change", { id }),
   emptyTrash: () => invoke<void>("empty_trash"),
+  /** The value behind a handle a change shows (`s41`), even for a secret deleted since. */
+  revealChangeSecret: (change: number, handle: string) =>
+    invoke<string>("reveal_change_secret", { change, handle }),
   clearChanges: () => invoke<void>("clear_changes"),
   setMcpEdit: (on: boolean) => invoke<void>("set_mcp_edit", { on }),
   setAssistantEnabled: (on: boolean) => invoke<Settings>("set_assistant_enabled", { on }),

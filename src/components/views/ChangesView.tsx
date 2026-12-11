@@ -1,41 +1,26 @@
 import { useEffect, useState } from "react";
-import {
-  Box,
-  ChevronRight,
-  Folder,
-  History,
-  ListTodo,
-  RotateCcw,
-  StickyNote,
-  Trash2,
-  Wallet,
-  type LucideIcon,
-} from "lucide-react";
-import type { Run, VaultActions } from "../../app/actions";
-import { api, type ChangeEntry, type ChangeView, type Tree } from "../../lib/api";
+import { ChevronRight, History, RotateCcw, Trash2 } from "lucide-react";
+import type { Copy, Run, VaultActions } from "../../app/actions";
+import type { Session } from "../../hooks/useSession";
+import { api, type ChangeView, type Tree } from "../../lib/api";
 import { cx } from "../../lib/cx";
 import { Button } from "../ui/Button";
 import { CONFIRM_DELETE } from "../ui/Menu";
+import { ChangePreview } from "./ChangePreview";
 import entryStyles from "./EntryList.module.css";
 import styles from "./ChangesView.module.css";
 import viewStyles from "./View.module.css";
 
 type Props = {
   tree: Tree;
+  session: Session;
   run: Run;
+  onCopy: Copy;
   actions: VaultActions;
   /** The Trash: only deletes still in effect, to restore or let go. */
   trash?: boolean;
   /** The newest change shown here, so the sidebar counts only newer ones. */
   onSeen?: (id: number) => void;
-};
-
-const icons: Record<ChangeEntry["kind"], LucideIcon> = {
-  project: Box,
-  folder: Folder,
-  item: StickyNote,
-  todo: ListTodo,
-  payment: Wallet,
 };
 
 const timeFormat = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -46,9 +31,11 @@ const dayFormat = new Intl.DateTimeFormat("en-GB", {
 });
 
 /** What `coffer --mcp` changed, newest first by day, each with its diff and one-click undo. */
-export function ChangesView({ tree, run, actions, trash = false, onSeen }: Props) {
+export function ChangesView({ tree, session, run, onCopy, actions, trash = false, onSeen }: Props) {
   const [changes, setChanges] = useState<ChangeView[] | null>(null);
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
+  // Previews stay mounted once opened, so closing animates instead of vanishing.
+  const [mounted, setMounted] = useState<ReadonlySet<number>>(() => new Set());
   const [confirming, setConfirming] = useState<string | null>(null);
   const newest = tree.changes.ids[0] ?? 0;
   const version = `${tree.changes.ids.join(",")}:${tree.changes.trash}`;
@@ -75,12 +62,14 @@ export function ChangesView({ tree, run, actions, trash = false, onSeen }: Props
     days.set(day, [...(days.get(day) ?? []), change]);
   }
 
-  const toggle = (id: number) =>
+  const toggle = (id: number) => {
+    setMounted((m) => new Set(m).add(id));
     setOpen((o) => {
       const next = new Set(o);
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  };
 
   /** Runs `then` on a second click of the same button; the first arms it. */
   const confirmed = (key: string, then: () => void) => {
@@ -89,43 +78,6 @@ export function ChangesView({ tree, run, actions, trash = false, onSeen }: Props
       then();
     } else {
       setConfirming(key);
-    }
-  };
-
-  const openEntry = (entry: ChangeEntry) => {
-    switch (entry.kind) {
-      case "project":
-        if (tree.projects.some((p) => p.id === entry.id)) actions.selectProject(entry.id);
-        return;
-      case "folder":
-        if (tree.folders.some((f) => f.id === entry.id)) actions.selectFolder(entry.id);
-        return;
-      case "item": {
-        const item = tree.items.find((i) => i.id === entry.id);
-        if (item) actions.openItem(item);
-        return;
-      }
-      case "todo":
-        actions.selectTodos();
-        return;
-      case "payment":
-        actions.selectPayments();
-        return;
-    }
-  };
-
-  const exists = (entry: ChangeEntry) => {
-    switch (entry.kind) {
-      case "project":
-        return tree.projects.some((p) => p.id === entry.id);
-      case "folder":
-        return tree.folders.some((f) => f.id === entry.id);
-      case "item":
-        return tree.items.some((i) => i.id === entry.id);
-      case "todo":
-        return tree.todos.some((t) => t.id === entry.id);
-      case "payment":
-        return tree.payments.some((p) => p.id === entry.id);
     }
   };
 
@@ -235,51 +187,20 @@ export function ChangesView({ tree, run, actions, trash = false, onSeen }: Props
                         )}
                       </span>
                     </div>
-                    {expanded && (
-                      <div className={styles.details}>
-                        {change.entries.map((entry) => {
-                          const EntryIcon = icons[entry.kind];
-                          const live = exists(entry);
-                          return (
-                            <div key={`${entry.kind}:${entry.id}`} className={styles.entry}>
-                              <div
-                                className={cx(styles.entryHead, live && styles.entryLink)}
-                                onClick={() => live && openEntry(entry)}
-                              >
-                                <EntryIcon size={14} strokeWidth={1.75} />
-                                <span className={styles.entryTitle}>{entry.title}</span>
-                                {entry.state !== "changed" && (
-                                  <span className={styles.badge}>
-                                    {entry.state === "created" ? "New" : "Removed"}
-                                  </span>
-                                )}
-                              </div>
-                              {entry.fields.map((field) => (
-                                <div key={field.label} className={styles.field}>
-                                  <span className={styles.fieldLabel}>{field.label}</span>
-                                  {field.before !== null && (
-                                    <span className={styles.before}>{field.before || "Empty"}</span>
-                                  )}
-                                  {field.before !== null && field.after !== null && (
-                                    <ChevronRight size={12} strokeWidth={1.75} />
-                                  )}
-                                  {field.after !== null && <span>{field.after || "Empty"}</span>}
-                                </div>
-                              ))}
-                              {entry.lines.length > 0 && (
-                                <div className={styles.diff}>
-                                  {entry.lines.map((line, i) => (
-                                    <div key={i} className={cx(styles.line, styles[line.op])}>
-                                      {line.op === "gap" ? "…" : line.text || " "}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
+                    <div className={cx(styles.expander, expanded && styles.expanderOpen)}>
+                      <div className={styles.expanderInner}>
+                        {mounted.has(change.id) && (
+                          <ChangePreview
+                            change={change}
+                            tree={tree}
+                            session={session}
+                            run={run}
+                            onCopy={onCopy}
+                            actions={actions}
+                          />
+                        )}
                       </div>
-                    )}
+                    </div>
                   </div>
                 );
               })}

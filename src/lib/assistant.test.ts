@@ -39,6 +39,13 @@ describe("withSecretChips", () => {
     expect(handles).toEqual(["n12.0", "p3.1", "n7"]);
   });
 
+  it("knows stored secrets' handles", () => {
+    expect(withSecretChips("Key: [s41] and [s41], not [s4.1]")).toEqual({
+      source: "Key: `!0!` and `!0!`, not [s4.1]",
+      handles: ["s41"],
+    });
+  });
+
   it("leaves text without handles alone", () => {
     expect(withSecretChips("plain `code`")).toEqual({ source: "plain `code`", handles: [] });
   });

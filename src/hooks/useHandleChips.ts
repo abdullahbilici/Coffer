@@ -15,6 +15,8 @@ export function useHandleChips(
   session: Session,
   run: Run,
   onCopy: Copy,
+  /** Where a value comes from; the vault's handle by default. */
+  reveal: (handle: string) => Promise<string> = api.revealHandle,
 ): MarkdownChips {
   const [values, setValues] = useState<ReadonlyMap<number, string>>(() => new Map());
   const [shown, setShown] = useState<ReadonlySet<number>>(() => new Set());
@@ -31,7 +33,7 @@ export function useHandleChips(
   const value = async (index: number): Promise<string> => {
     const known = values.get(index);
     if (known !== undefined) return known;
-    const fetched = await session.withUnlock(() => api.revealHandle(handles[index]));
+    const fetched = await session.withUnlock(() => reveal(handles[index]));
     setValues((prev) => new Map(prev).set(index, fetched));
     return fetched;
   };

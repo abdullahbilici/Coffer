@@ -5,7 +5,7 @@ import type { DraftGroup, DraftStatus, Message, ReplyPhase, ToolCall, Tree } fro
  * note), `[p3.0]` (project overview), `[t4.0]` (todo), `[n12]` (a whole secure note). Mirrors
  * `assistant/handles.rs`. Models sometimes wrap it in backticks; those go too.
  */
-const HANDLE = /`?\[([npt]\d+(?:\.\d+)?)\]`?/g;
+const HANDLE = /`?\[([npt]\d+(?:\.\d+)?|s\d+)\]`?/g;
 
 /**
  * Assistant text as markup: every handle becomes a `` `!k!` `` secret marker, so `Markdown`
