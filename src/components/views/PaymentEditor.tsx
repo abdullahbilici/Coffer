@@ -55,7 +55,8 @@ export function PaymentEditor({ paymentId, projectId, tree, actions, onCancel }:
 
   const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const amount = parseAmount(draft.amount);
-  const priceChanged = payment !== null && amount !== null && amount !== priceOn(payment, now);
+  const priceChanged = payment !== null && amount !== null && amount !== shownPrice(payment, now);
+  const once = draft.cycle === "once";
   const canSave =
     draft.name.trim().length > 0 && amount !== null && /^[A-Za-z]{3}$/.test(draft.currency.trim());
 
@@ -71,7 +72,7 @@ export function PaymentEditor({ paymentId, projectId, tree, actions, onCancel }:
       cancelDate: draft.cycle === "once" ? null : draft.cancelDate,
       price:
         payment === null || priceChanged
-          ? { from: payment === null ? draft.startDate : draft.priceFrom, amount }
+          ? { from: payment === null || once ? draft.startDate : draft.priceFrom, amount }
           : null,
     };
     setSaving(true);
@@ -133,7 +134,7 @@ export function PaymentEditor({ paymentId, projectId, tree, actions, onCancel }:
               />
             </div>
           </Field>
-          {priceChanged && (
+          {priceChanged && !once && (
             <Field label="From">
               <DateInput
                 value={draft.priceFrom}
@@ -202,18 +203,25 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** The amount the editor starts from: a one-time payment's own, else today's. */
+function shownPrice(payment: Payment, now: string): number {
+  return priceOn(payment, payment.cycle === "once" ? payment.startDate : now);
+}
+
 function toDraft(payment: Payment, now: string): Draft {
-  // A price change most likely starts with the next charge.
-  const next = dueDates(payment, now, addMonths(now, 13))[0] ?? now;
+  // A price change most likely starts with the next charge; a payment with none left (ended or
+  // cancelled) changes from its last one, so the schedule shows the new amount.
+  const next = dueDates(payment, now, addMonths(now, 13))[0];
+  const last = dueDates(payment, payment.startDate, now).at(-1);
   return {
     projectId: payment.projectId,
     name: payment.name,
-    amount: amountText(priceOn(payment, now)),
+    amount: amountText(shownPrice(payment, now)),
     currency: payment.currency,
     cycle: payment.cycle,
     startDate: payment.startDate,
     cancelDate: payment.cancelDate,
-    priceFrom: next,
+    priceFrom: next ?? last ?? payment.startDate,
   };
 }
 
