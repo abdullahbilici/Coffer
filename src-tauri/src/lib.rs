@@ -9,6 +9,7 @@ mod db;
 #[cfg(debug_assertions)]
 mod dev;
 mod error;
+mod links;
 mod lock_events;
 mod masked;
 mod mcp;
@@ -20,10 +21,12 @@ mod state;
 mod time;
 
 use tauri::Manager;
+use tauri_plugin_deep_link::DeepLinkExt;
 
 use commands::{
     assistant as assistant_cmd, backup as backup_cmd, capture as capture_cmd, folders, items,
-    masked as masked_cmd, payments, pins, projects, session as session_cmd, settings, todos, vault,
+    links as links_cmd, masked as masked_cmd, payments, pins, projects, session as session_cmd,
+    settings, todos, vault,
 };
 pub use mcp::serve as serve_mcp;
 use state::AppState;
@@ -45,6 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(capture::plugin())
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -60,6 +64,18 @@ pub fn run() {
                 let _ = capture::register(app.handle(), shortcut.as_deref());
             }
             lock_events::observe(app.handle());
+            let handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    links::receive(&handle, url.as_str());
+                }
+            });
+            // A link that launched Coffer.
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in urls {
+                    links::receive(app.handle(), url.as_str());
+                }
+            }
             backup::spawn_worker(app.handle().clone());
             Ok(())
         })
@@ -104,6 +120,7 @@ pub fn run() {
             masked_cmd::preview_masked_import,
             masked_cmd::apply_masked_import,
             vault::get_tree,
+            links_cmd::take_link,
             projects::get_project,
             projects::create_project,
             projects::rename_project,

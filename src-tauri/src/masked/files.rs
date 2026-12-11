@@ -6,6 +6,7 @@
 //! ```text
 //! ---
 //! id: 12
+//! link: coffer://note/12
 //! tags: env/prod, billing
 //! ---
 //! Key: `!{{s:n12.0:3f9a1c2e}}!`
@@ -20,7 +21,7 @@ use std::{
 use super::{FolderDir, Manifest, Masked, NoteFile, ProjectDir};
 use crate::{
     error::{AppError, AppResult},
-    time,
+    links, time,
 };
 
 const META_DIR: &str = "_Coffer";
@@ -79,7 +80,7 @@ pub fn write(parent: &Path, copy: &Masked) -> AppResult<PathBuf> {
         fs::create_dir(&dir)?;
         let id = project
             .id
-            .map(|id| format!("id: {id}\n"))
+            .map(|id| format!("id: {id}\nlink: {}\n", links::project(id)))
             .unwrap_or_default();
         fs::write(dir.join(README), front_matter(&id, &project.overview))?;
         let mut taken = HashSet::from([README.to_lowercase()]);
@@ -102,7 +103,10 @@ fn write_contents(
     for note in notes {
         let stem = file_name(&note.title);
         let name = unique(&stem, ".md", used);
-        let mut lines = note.id.map(|id| format!("id: {id}\n")).unwrap_or_default();
+        let mut lines = note
+            .id
+            .map(|id| format!("id: {id}\nlink: {}\n", links::note(id)))
+            .unwrap_or_default();
         if name != format!("{stem}.md") || stem != note.title {
             lines.push_str(&format!("title: {}\n", note.title));
         }
@@ -151,6 +155,7 @@ pub fn read(root: &Path) -> AppResult<Masked> {
             for (key, value) in fields {
                 match key.as_str() {
                     "id" => id = Some(number(readme, &value)?),
+                    "link" => {}
                     _ => return Err(unknown_field(readme, &key)),
                 }
             }
@@ -221,6 +226,7 @@ fn read_contents(dir: &Path, skip: Option<&str>) -> AppResult<(Vec<FolderDir>, V
             match key.as_str() {
                 "id" => note.id = Some(number(&path, &value)?),
                 "title" => note.title = value,
+                "link" => {}
                 "tags" => {
                     note.tags = value
                         .split(',')

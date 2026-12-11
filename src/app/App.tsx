@@ -26,10 +26,14 @@ import { useSession } from "../hooks/useSession";
 import { useToast } from "../hooks/useToast";
 import { useVault } from "../hooks/useVault";
 import { api, errorMessage } from "../lib/api";
+import { linkTarget } from "../lib/links";
 import { hasTag } from "../lib/tags";
 import type { Copy, Run } from "./actions";
 import { useVaultActions } from "./useVaultActions";
 import styles from "./App.module.css";
+
+/** Mirrors `links::OPEN_LINK`: a `coffer://` link is waiting (`api.takeLink`). */
+const OPEN_LINK = "open-link";
 
 /** Mirrors `capture::OPEN`: quick capture hands a conversation over to this window. */
 const CAPTURE_OPEN = "capture-open";
@@ -148,6 +152,47 @@ export function App() {
     showToast("Import applied", "success");
   }, [reload, showToast]);
 
+  // Registered once; reads the latest tree and handlers through a ref.
+  const followLink = useRef<(url: string) => void>(() => {});
+  followLink.current = (url) => {
+    const target = linkTarget(url);
+    if (!tree || !target) return;
+    const missing = () => showToast("Nothing at that link");
+    switch (target.kind) {
+      case "item": {
+        const item = tree.items.find((i) => i.id === target.id);
+        if (!item) return missing();
+        expansion.expandTo(item.projectId, item.folderId);
+        const secret = target.secret ?? undefined;
+        return nav.select({ kind: "item", id: item.id, ...(secret !== undefined && { secret }) });
+      }
+      case "project":
+        if (!tree.projects.some((p) => p.id === target.id)) return missing();
+        return actions.selectProject(target.id);
+      case "folder":
+        if (!tree.folders.some((f) => f.id === target.id)) return missing();
+        return actions.selectFolder(target.id);
+      case "todo": {
+        const todo = tree.todos.find((t) => t.id === target.id);
+        if (!todo) return missing();
+        const note = tree.items.find((i) => i.id === todo.itemId);
+        return note ? actions.openItem(note) : actions.selectTodos();
+      }
+    }
+  };
+  const treeReady = tree !== null;
+  useEffect(() => {
+    if (!entered || !treeReady) return;
+    const take = () =>
+      void api.takeLink().then(
+        (url) => url && followLink.current(url),
+        () => {},
+      );
+    take();
+    const unlisten = listen(OPEN_LINK, take);
+    return () => void unlisten.then((stop) => stop());
+  }, [entered, treeReady]);
+
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   if (!session.entered) {
@@ -198,7 +243,15 @@ export function App() {
         );
       }
       case "item":
-        return <ItemView key={selection.id} itemId={selection.id} onSave={saveItem} {...shared} />;
+        return (
+          <ItemView
+            key={`${selection.id}:${selection.secret}`}
+            itemId={selection.id}
+            highlight={selection.secret}
+            onSave={saveItem}
+            {...shared}
+          />
+        );
       case "newItem":
         return (
           <ItemEditor

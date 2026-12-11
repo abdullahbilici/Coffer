@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Folder, ItemSummary, Tree } from "./api";
 import { pinKey, pinnedFirst, pinnedSet, reorder } from "./pins";
+import { linkTarget } from "./links";
 import { toggled } from "./sets";
 import { sortItems } from "./sort";
 import { buildTagTree, hasTag } from "./tags";
@@ -127,5 +128,29 @@ describe("paths", () => {
     expect(displayPath("/Users/me/Documents/Coffer")).toBe("~/Documents/Coffer");
     expect(displayPath("/Volumes/Backup")).toBe("/Volumes/Backup");
     expect(fileName("/a/b/Coffer 2026-10-23.coffer")).toBe("Coffer 2026-10-23.coffer");
+  });
+});
+
+describe("linkTarget", () => {
+  it("reads coffer:// links", () => {
+    expect(linkTarget("coffer://note/12")).toEqual({ kind: "item", id: 12, secret: null });
+    expect(linkTarget("coffer://project/3")).toEqual({ kind: "project", id: 3 });
+    expect(linkTarget("coffer://folder/7")).toEqual({ kind: "folder", id: 7 });
+    expect(linkTarget("coffer://secret/n12.1")).toEqual({ kind: "item", id: 12, secret: 1 });
+    expect(linkTarget("coffer://secret/n12")).toEqual({ kind: "item", id: 12, secret: null });
+    expect(linkTarget("coffer://secret/p3.0")).toEqual({ kind: "project", id: 3 });
+    expect(linkTarget("coffer://secret/t4.0")).toEqual({ kind: "todo", id: 4 });
+  });
+
+  it("ignores anything else", () => {
+    for (const url of [
+      "coffer://note/x",
+      "coffer://secret/p3",
+      "coffer://note/1/2",
+      "https://note/1",
+      "coffer://todo/1",
+    ]) {
+      expect(linkTarget(url)).toBeNull();
+    }
   });
 });

@@ -31,6 +31,13 @@
     },
     "macOSPrivateApi": true
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["coffer"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": [

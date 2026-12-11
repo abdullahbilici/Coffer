@@ -17,6 +17,8 @@ type Props = {
   onCopy: Copy;
   /** Shown at the left of the toolbar on the note page; previews omit it. */
   title?: ReactNode;
+  /** A secret chip to point out, by marker index. */
+  highlight?: number;
 };
 
 /** Secret index used for the whole body of a secure item. */
@@ -26,7 +28,7 @@ const WHOLE_BODY = 0;
  * An item's body with Copy all, chips and secrets. Used by the item page and search previews.
  * Secrets open masked; decrypted text lives only as long as this component.
  */
-export function ItemBody({ item, session, run, onCopy, title }: Props) {
+export function ItemBody({ item, session, run, onCopy, title, highlight }: Props) {
   const { plaintext, shown, toggle, copyAll, chips } = useSecrets({
     readable: item.body ?? "",
     protected: item.secure || item.hasSecrets,
@@ -70,7 +72,7 @@ export function ItemBody({ item, session, run, onCopy, title }: Props) {
         </div>
       ) : (
         <div className={styles.content}>
-          <Markdown source={source} chips={chips} size="md" />
+          <Markdown source={source} chips={{ ...chips, highlight }} size="md" />
         </div>
       )}
     </div>

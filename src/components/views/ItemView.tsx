@@ -21,11 +21,14 @@ type Props = {
   onSave: (input: SaveItemInput) => Promise<void>;
   /** Writes to the clipboard and confirms with a toast. */
   onCopy: Copy;
+  /** A secret chip to point out, by marker index. */
+  highlight?: number;
 };
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function ItemView({ itemId, tree, session, run, actions, onSave, onCopy }: Props) {
+export function ItemView(props: Props) {
+  const { itemId, tree, session, run, actions, onSave, onCopy, highlight } = props;
   const [item, setItem] = useState<Item | null>(null);
   const [editing, setEditing] = useState<SaveItemInput | null>(null);
   const summary = tree.items.find((i) => i.id === itemId);
@@ -117,6 +120,7 @@ export function ItemView({ itemId, tree, session, run, actions, onSave, onCopy }
           session={session}
           run={run}
           onCopy={onCopy}
+          highlight={highlight}
           title={
             <>
               {item.secure && (

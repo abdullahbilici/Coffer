@@ -130,3 +130,19 @@
   font-family: var(--font-mono);
   font-size: 0.85em;
 }
+
+/* A secret pointed out by a link: a soft accent ring that fades. */
+.highlight {
+  border-radius: var(--radius-sm);
+  animation: highlight 2.4s var(--ease-out);
+}
+
+@keyframes highlight {
+  0%,
+  50% {
+    box-shadow: 0 0 0 3px var(--color-accent-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}

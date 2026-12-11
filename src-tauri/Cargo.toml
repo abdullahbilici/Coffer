@@ -38,6 +38,7 @@ ureq = { version = "3.5.0", default-features = false, features = ["native-tls", 
 tauri-plugin-global-shortcut = "2.4.1"
 hmac = "0.13.0"
 sha2 = "0.11.3"
+tauri-plugin-deep-link = "2.6.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

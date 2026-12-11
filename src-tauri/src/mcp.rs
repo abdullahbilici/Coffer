@@ -16,6 +16,7 @@ use crate::{
     assistant::tools,
     db::{self, settings},
     error::{AppError, AppResult},
+    links,
     time::local_today,
 };
 
@@ -208,6 +209,7 @@ impl Server {
                     tools::run(conn, &local_today("yyyy-MM-dd"), name, &args)
                 })
                 .map_err(|e| RpcError::new(UNAVAILABLE, e.to_string()))?;
+                let text = links::annotate(&text);
                 Ok(json!({
                     "content": [{ "type": "text", "text": text }],
                     "isError": text.starts_with("Error:"),
@@ -454,7 +456,10 @@ mod tests {
         );
         assert_eq!(tools[1]["inputSchema"]["required"], json!(["project"]));
         let note = text(&responses[2]);
-        assert!(note.contains("Password: [n1.0] [n1.1]"), "{note}");
+        assert!(
+            note.contains("Password: [n1.0] (coffer://secret/n1.0) [n1.1] (coffer://secret/n1.1)"),
+            "{note}"
+        );
         assert_eq!(responses[2]["result"]["isError"], false);
         assert_eq!(responses[3]["result"], json!({}));
         assert_eq!(responses[4]["error"]["code"], PARSE_ERROR);

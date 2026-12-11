@@ -325,6 +325,8 @@ export const api = {
   /** Applies the import previewed as `token`, after a backup snapshot. */
   applyMaskedImport: (dir: string, token: string) =>
     invoke<void>("apply_masked_import", { dir, token }),
+  /** The `coffer://` link waiting to be opened, once. */
+  takeLink: () => invoke<string | null>("take_link"),
   setAssistantEnabled: (on: boolean) => invoke<Settings>("set_assistant_enabled", { on }),
   /** Loads the model in the background if it isn't loaded yet; resolves at once. */
   warmUpAssistant: () => invoke<void>("warm_up_assistant"),

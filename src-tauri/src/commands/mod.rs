@@ -5,6 +5,7 @@ pub mod backup;
 pub mod capture;
 pub mod folders;
 pub mod items;
+pub mod links;
 pub mod masked;
 pub mod payments;
 pub mod pins;

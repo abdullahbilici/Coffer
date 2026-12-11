@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -17,6 +17,8 @@ export type MarkdownChips = {
   onCopyText: (text: string) => void;
   /** The secret chip under the pointer, or `null` once it leaves. */
   onHoverSecret?: (index: number | null) => void;
+  /** A secret to point out (scrolled to and briefly ringed), e.g. from a link. */
+  highlight?: number;
 };
 
 // Chip state goes through context so `components` stays stable; recreating it would remount
@@ -38,7 +40,12 @@ function Copyable({ children }: { children?: ReactNode }) {
 
 function Secret({ index }: { index: number }) {
   const chips = useChips();
-  const chip = (
+  const highlighted = chips.highlight === index;
+  const ring = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (highlighted) ring.current?.scrollIntoView({ block: "center" });
+  }, [highlighted]);
+  const secret = (
     <SecretChip
       className={styles.chip}
       value={chips.secrets?.[index] ?? null}
@@ -46,6 +53,13 @@ function Secret({ index }: { index: number }) {
       onToggle={() => chips.onToggleSecret(index)}
       onCopy={() => chips.onCopySecret(index)}
     />
+  );
+  const chip = highlighted ? (
+    <span ref={ring} className={styles.highlight}>
+      {secret}
+    </span>
+  ) : (
+    secret
   );
   const { onHoverSecret } = chips;
   if (!onHoverSecret) return chip;
