@@ -20,6 +20,7 @@ const tree: Tree = {
   ],
   pins: [],
   inbox: [],
+  emptySecrets: [],
   todos: [],
   payments: [],
 };

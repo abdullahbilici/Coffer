@@ -242,6 +242,15 @@ export type Payment = {
   updatedAt: number;
 };
 
+/** Mirrors `commands::vault::EmptySecret`: the `index`-th `` `!!` `` of a place's text. */
+export type EmptySecret = {
+  place: "item" | "project" | "todo";
+  id: number;
+  index: number;
+  /** The field's label, e.g. "Password"; empty if its line has none. */
+  label: string;
+};
+
 export type Tree = {
   projects: ProjectSummary[];
   folders: Folder[];
@@ -250,6 +259,8 @@ export type Tree = {
   pins: PinRef[];
   /** What `coffer --mcp` created and the owner hasn't accepted or moved yet. */
   inbox: PinRef[];
+  /** Every empty secret in readable text; secure notes aren't read. */
+  emptySecrets: EmptySecret[];
   todos: Todo[];
   payments: Payment[];
 };

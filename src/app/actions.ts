@@ -50,6 +50,9 @@ export type VaultActions = {
 
   selectPayments: () => void;
   selectInbox: () => void;
+  selectEmpty: () => void;
+  /** Stores a project's new overview, e.g. with an empty secret filled in. */
+  saveOverview: (projectId: number, readme: string) => Promise<void>;
   /** Resolves once the tree has reloaded without them. */
   acceptInbox: (entries: PinRef[]) => Promise<void>;
   editPayment: (id: number | null, projectId: number | null) => void;

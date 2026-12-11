@@ -7,6 +7,7 @@ import { Sidebar } from "../components/sidebar/Sidebar";
 import { IconButton } from "../components/ui/IconButton";
 import { Toast } from "../components/ui/Toast";
 import { ContainerView } from "../components/views/ContainerView";
+import { EmptySecretsView } from "../components/views/EmptySecretsView";
 import { EmptyView } from "../components/views/EmptyView";
 import { ItemEditor, emptyDraft } from "../components/views/ItemEditor";
 import { ItemListView } from "../components/views/ItemListView";
@@ -296,6 +297,8 @@ export function App() {
         return <PaymentsView tree={tree} actions={actions} />;
       case "inbox":
         return <InboxView tree={tree} actions={actions} />;
+      case "empty":
+        return <EmptySecretsView tree={tree} session={session} run={run} actions={actions} />;
       case "assistant":
         if (!assistantOn) return <EmptyView />;
         return (

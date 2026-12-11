@@ -217,6 +217,8 @@ export function useVaultActions({
 
       selectPayments: () => select({ kind: "payments" }),
       selectInbox: () => select({ kind: "inbox" }),
+      selectEmpty: () => select({ kind: "empty" }),
+      saveOverview: (projectId, readme) => mutate(() => api.updateProjectReadme(projectId, readme)),
       acceptInbox: (entries) => mutate(() => api.acceptInbox(entries)),
       selectAssistant: () => select({ kind: "assistant" }),
       editPayment: (id, projectId) =>

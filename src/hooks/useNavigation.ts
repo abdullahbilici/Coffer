@@ -22,6 +22,7 @@ function placeExists(tree: Tree | null, { selection }: Place): boolean {
     case "payments":
     case "assistant":
     case "inbox":
+    case "empty":
       return true;
     case "newItem":
     case "todoEditor":

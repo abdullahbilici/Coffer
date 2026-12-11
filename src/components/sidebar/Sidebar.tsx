@@ -3,6 +3,7 @@ import {
   ChevronsDownUp,
   Inbox,
   ListTodo,
+  LockKeyholeOpen,
   Plus,
   Search,
   Sparkles,
@@ -108,6 +109,15 @@ export function Sidebar(props: Props) {
             selected={selection?.kind === "inbox"}
             count={tree.inbox.length}
             onClick={actions.selectInbox}
+          />
+        )}
+        {tree.emptySecrets.length > 0 && (
+          <PlaceRow
+            icon={LockKeyholeOpen}
+            label="Empty"
+            selected={selection?.kind === "empty"}
+            count={tree.emptySecrets.length}
+            onClick={actions.selectEmpty}
           />
         )}
         <PlaceRow

@@ -93,6 +93,7 @@ describe("tree", () => {
     items: [],
     pins: [],
     inbox: [],
+    emptySecrets: [],
     todos: [],
     payments: [],
   } as Tree;

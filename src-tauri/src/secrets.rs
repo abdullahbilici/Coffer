@@ -122,6 +122,41 @@ pub fn upgrade_legacy_markers(template: &str) -> String {
     out
 }
 
+/// The empty secrets (`` `!!` ``) of a body or template, in reading order, each with its field's
+/// label: the text before the colon on its line ("Password"), or empty. Spans are found like
+/// `lib/markup.ts` finds them (a backtick, then anything but a backtick or line break, then a
+/// backtick), so the n-th one here is the n-th one `fillEmptySecret` fills.
+pub fn empty_fields(text: &str) -> Vec<String> {
+    let mut labels = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while let Some(open) = text[i..].find('`').map(|o| i + o) {
+        let rest = &text[open + 1..];
+        let Some(close) = rest.find(['`', '\n']) else {
+            break;
+        };
+        if bytes[open + 1 + close] == b'\n' || close == 0 {
+            // Not a span: an unclosed backtick on this line, or two in a row.
+            i = open + 1;
+            continue;
+        }
+        if &rest[..close] == "!!" {
+            let line_start = text[..open].rfind('\n').map_or(0, |n| n + 1);
+            let before = &text[line_start..open];
+            let label = before
+                .split_once(':')
+                .map_or("", |(label, _)| label)
+                .trim()
+                .trim_start_matches(['-', '*', '#', '|', ' '])
+                .trim_matches('*')
+                .trim();
+            labels.push(label.to_string());
+        }
+        i = open + 1 + close + 1;
+    }
+    labels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +213,11 @@ mod tests {
             upgrade_legacy_markers("p: {{0}} and {{12}} but {{x}} {{"),
             "p: `!0!` and `!12!` but {{x}} {{"
         );
+    }
+
+    #[test]
+    fn finds_empty_fields_with_their_labels() {
+        let body = "User: `apo`\n- **Password**: `!!`\nKey: `!0!`\n`!!` alone, ` !! ` not\nbad ` tick\nPIN: `!!`";
+        assert_eq!(empty_fields(body), ["Password", "", "PIN"]);
     }
 }
