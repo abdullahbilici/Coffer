@@ -3,6 +3,7 @@ import type { Copy, Run } from "../../app/actions";
 import type { Session } from "../../hooks/useSession";
 import { api } from "../../lib/api";
 import { Switch } from "../ui/Switch";
+import { McpUsage } from "./McpUsage";
 import { SettingRow } from "./SettingRow";
 import styles from "./Settings.module.css";
 
@@ -17,8 +18,8 @@ type Props = {
 };
 
 /**
- * The MCP switches (access, and creating notes into the Inbox) and, while access is on, the
- * command that registers Coffer with Claude Code.
+ * The MCP switches (access, and editing) and, while access is on, the command that registers
+ * Coffer with Claude Code and how its tools were used.
  */
 export function IntegrationsSection(props: Props) {
   const { mcpAccess, onChange, mcpEdit, onEditChange, session, run, onCopy } = props;
@@ -74,6 +75,7 @@ export function IntegrationsSection(props: Props) {
           </div>
         </div>
       )}
+      {mcpAccess && <McpUsage session={session} run={run} />}
     </>
   );
 }

@@ -265,6 +265,25 @@ export type Tree = {
   payments: Payment[];
 };
 
+/** Mirrors `usage::Report`: how `coffer --mcp` was used. */
+export type McpUsage = {
+  /** Every tool, in the server's order, even if never called. */
+  tools: {
+    tool: string;
+    calls: number;
+    errors: number;
+    /** Unix millis, `null` if not called in the period. */
+    lastAt: number | null;
+    avgChars: number;
+    /** [kind, count], most frequent first. */
+    errorKinds: [string, number][];
+  }[];
+  calls: number;
+  sessions: number;
+  /** [client, sessions]. */
+  clients: [string, number][];
+};
+
 /** Mirrors `commands::changes::ChangeView`: one write `coffer --mcp` made. */
 export type ChangeView = {
   id: number;
@@ -357,6 +376,9 @@ export const api = {
   setMcpAccess: (on: boolean) => invoke<void>("set_mcp_access", { on }),
   /** The `claude mcp add` command for the running app. */
   mcpCommand: () => invoke<string>("mcp_command"),
+  /** Tool calls in the last `days` days, or everything kept when `null`. */
+  mcpUsage: (days: number | null) => invoke<McpUsage>("mcp_usage", { days }),
+  clearMcpUsage: () => invoke<void>("clear_mcp_usage"),
   /** `null` switches quick capture's shortcut off. */
   setCaptureShortcut: (shortcut: string | null) =>
     invoke<void>("set_capture_shortcut", { shortcut }),

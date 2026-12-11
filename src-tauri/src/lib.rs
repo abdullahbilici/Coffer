@@ -21,6 +21,7 @@ mod seed;
 mod session;
 mod state;
 mod time;
+mod usage;
 
 use tauri::Manager;
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -98,6 +99,8 @@ pub fn run() {
             settings::copy_secret,
             settings::set_mcp_access,
             settings::set_mcp_edit,
+            settings::mcp_usage,
+            settings::clear_mcp_usage,
             settings::dev_badge,
             settings::mcp_command,
             capture_cmd::set_capture_shortcut,

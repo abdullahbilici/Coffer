@@ -10,6 +10,8 @@ use crate::{
     mcp,
     session::{self, SessionInfo},
     state::AppState,
+    time::now_millis,
+    usage,
 };
 
 #[tauri::command]
@@ -88,6 +90,22 @@ pub fn dev_badge() -> Option<&'static str> {
     });
     #[cfg(not(debug_assertions))]
     None
+}
+
+/// How `coffer --mcp` was used in the last `days` days (all kept, without `days`): calls, errors
+/// and last use per tool, every tool listed.
+#[tauri::command]
+pub fn mcp_usage(state: State<AppState>, days: Option<u32>) -> AppResult<usage::Report> {
+    state.session().require_entered()?;
+    let since = days.map_or(0, |d| now_millis() - i64::from(d) * 24 * 60 * 60 * 1000);
+    let conn = usage::open(&mcp::usage_path()?)?;
+    usage::report(&conn, since, &mcp::tool_names())
+}
+
+#[tauri::command]
+pub fn clear_mcp_usage(state: State<AppState>) -> AppResult<()> {
+    state.session().require_unlocked()?;
+    usage::clear(&usage::open(&mcp::usage_path()?)?)
 }
 
 /// The command that registers this binary with Claude Code.

@@ -28,7 +28,8 @@ use crate::{
     assistant::tools,
     db::{self, settings},
     error::{AppError, AppResult},
-    time::local_today,
+    time::{local_today, now_millis},
+    usage,
 };
 
 /// Must match `identifier` in `tauri.conf.json`: the app keeps its vault in this folder of
@@ -57,7 +58,8 @@ pub fn serve() -> i32 {
     let mut server = Server::new(
         || db::open_read_only(&vault_path()?),
         || db::open_writer(&vault_path()?),
-    );
+    )
+    .with_usage(|| usage::open(&usage::path_for(&vault_path()?)));
     match run(&mut server, io::stdin().lock(), io::stdout().lock()) {
         Ok(()) => 0,
         Err(e) => {
@@ -142,6 +144,11 @@ struct Server {
     conn: Option<Connection>,
     /// The client's name and version from `initialize`, for the change log.
     client: String,
+    open_usage: Option<Box<dyn Fn() -> AppResult<Connection>>>,
+    /// Where tool calls are counted, opened on the first one.
+    usage: Option<Connection>,
+    /// Tells this server's calls apart from another's in the statistics.
+    session: String,
 }
 
 impl Server {
@@ -154,6 +161,34 @@ impl Server {
             open_writer: Box::new(open_writer),
             conn: None,
             client: String::new(),
+            open_usage: None,
+            usage: None,
+            session: session_id(),
+        }
+    }
+
+    fn with_usage(mut self, open: impl Fn() -> AppResult<Connection> + 'static) -> Self {
+        self.open_usage = Some(Box::new(open));
+        self
+    }
+
+    /// Counts a tool call. Statistics never fail a call.
+    fn record(&mut self, tool: &str, error: Option<&str>, ms: i64, out_chars: usize) {
+        if self.usage.is_none() {
+            self.usage = self.open_usage.as_ref().and_then(|open| open().ok());
+        }
+        let Some(conn) = &self.usage else { return };
+        let call = usage::Call {
+            at: now_millis(),
+            session: &self.session,
+            client: &self.client,
+            tool,
+            error,
+            ms,
+            out_chars,
+        };
+        if usage::record(conn, &call).is_err() {
+            self.usage = None;
         }
     }
 
@@ -238,8 +273,18 @@ impl Server {
                     None | Some(Value::Null) => json!({}),
                     Some(args) => args.clone(),
                 };
-                let outcome = self.tool(name, &args)?;
-                Ok(match outcome {
+                let started = std::time::Instant::now();
+                let outcome = self.tool(name, &args);
+                let ms = started.elapsed().as_millis() as i64;
+                let (error, chars) = match &outcome {
+                    Ok(Ok(text)) => (None, text.len()),
+                    Ok(Err(fail)) => (Some(fail.kind), fail.message.len()),
+                    Err(e) if e.message == ACCESS_OFF => (Some("access_off"), 0),
+                    Err(e) if e.code == INVALID_PARAMS => (Some("unknown_tool"), 0),
+                    Err(_) => (Some("unavailable"), 0),
+                };
+                self.record(name, error, ms, chars);
+                Ok(match outcome? {
                     Ok(text) => tool_result(text, false),
                     Err(fail) => tool_result(format!("Error: {}", fail.message), true),
                 })
@@ -301,6 +346,27 @@ impl Server {
             }
         }
     }
+}
+
+/// The file the server counts its calls in (see `usage`).
+pub fn usage_path() -> AppResult<PathBuf> {
+    Ok(usage::path_for(&vault_path()?))
+}
+
+/// Every tool, in the order the server lists them.
+pub fn tool_names() -> Vec<&'static str> {
+    read::catalog()
+        .into_iter()
+        .chain([log::spec()])
+        .chain(write::catalog())
+        .map(|spec| spec.name)
+        .collect()
+}
+
+fn session_id() -> String {
+    let mut bytes = [0u8; 6];
+    let _ = getrandom::fill(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn tool_result(text: String, failed: bool) -> Value {
@@ -370,11 +436,16 @@ mod tests {
         }
 
         fn server(&self) -> Server {
-            let (path, writer) = (self.0.clone(), self.0.clone());
+            let (path, writer, stats) = (self.0.clone(), self.0.clone(), self.usage());
             Server::new(
                 move || db::open_read_only(&path),
                 move || db::open_writer(&writer),
             )
+            .with_usage(move || usage::open(&stats))
+        }
+
+        fn usage(&self) -> PathBuf {
+            usage::path_for(&self.0)
         }
 
         fn allow(&self, on: bool) {
@@ -385,6 +456,7 @@ mod tests {
     impl Drop for TempVault {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(self.usage());
         }
     }
 
@@ -663,6 +735,30 @@ mod tests {
         vault.allow(false);
         let off = exchange(&mut server, &[call(7, "create", note)]);
         assert_eq!(off[0]["error"]["message"], ACCESS_OFF);
+
+        // Every call was counted, by kind of outcome, and no argument was kept.
+        let stats = usage::open(&vault.usage()).unwrap();
+        let report = usage::report(&stats, 0, &tool_names()).unwrap();
+        let create = report.tools.iter().find(|t| t.tool == "create").unwrap();
+        assert_eq!(create.calls, 3);
+        let kinds: Vec<&str> = create.error_kinds.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(kinds, ["access_off", "edit_off"]);
+        assert_eq!(
+            report
+                .tools
+                .iter()
+                .find(|t| t.tool == "undo")
+                .unwrap()
+                .calls,
+            0
+        );
+        assert!(report.clients.iter().any(|(c, _)| c == "claude-code 2.1"));
+        let dump: String = stats
+            .query_row("SELECT group_concat(tool || client) FROM calls", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(!dump.contains("Stripe"));
     }
 
     #[test]
