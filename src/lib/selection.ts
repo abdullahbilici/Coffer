@@ -9,7 +9,8 @@ export type Selection =
   | { kind: "todos" }
   | { kind: "payments" }
   | { kind: "assistant" }
-  | { kind: "inbox" }
+  | { kind: "changes" }
+  | { kind: "trash" }
   | { kind: "empty" }
   /** `id` null creates; `projectId` presets the project of a new one. */
   | { kind: "todoEditor"; id: number | null; projectId: number | null }

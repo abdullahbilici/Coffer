@@ -1,10 +1,10 @@
 use serde::Serialize;
 use tauri::State;
 
+use super::changes::ChangeCounts;
 use crate::{
     db::{
         folders::{self, Folder},
-        inbox,
         items::{self, Body, ItemSummary},
         payments::{self, Payment},
         pins::{self, PinRef},
@@ -47,8 +47,8 @@ pub struct Tree {
     items: Vec<ItemSummary>,
     /// Pinned projects, folders and items in the user's order.
     pins: Vec<PinRef>,
-    /// What `coffer --mcp` created and the owner hasn't accepted or moved yet.
-    inbox: Vec<PinRef>,
+    /// What `coffer --mcp` changed, for the Changes and Trash places.
+    changes: ChangeCounts,
     /// Every empty secret in readable text (secure notes can't be read without the key).
     empty_secrets: Vec<EmptySecret>,
     todos: Vec<Todo>,
@@ -96,17 +96,6 @@ pub fn check_vault(app: tauri::AppHandle) -> bool {
     crate::external::check(&app)
 }
 
-/// Takes entries out of the Inbox: the owner keeps them where they are.
-#[tauri::command]
-pub fn accept_inbox(state: State<AppState>, entries: Vec<PinRef>) -> AppResult<()> {
-    let conn = state.db();
-    state.session().require_unlocked()?;
-    for entry in entries {
-        inbox::remove(&conn, entry)?;
-    }
-    Ok(())
-}
-
 #[tauri::command]
 pub fn get_tree(state: State<AppState>) -> AppResult<Tree> {
     state.session().require_entered()?;
@@ -116,7 +105,7 @@ pub fn get_tree(state: State<AppState>) -> AppResult<Tree> {
         folders: folders::list(&conn)?,
         items: items::list(&conn)?,
         pins: pins::list(&conn)?,
-        inbox: inbox::list(&conn)?,
+        changes: super::changes::counts(&conn)?,
         empty_secrets: empty_secrets(&conn)?,
         todos: todos::list(&conn)?,
         payments: payments::list(&conn)?,

@@ -431,6 +431,26 @@ pub fn add_alias(conn: &Connection, owner: Owner, index: usize, id: i64) -> AppR
     Ok(())
 }
 
+/// The record an old positional handle (`[n12.0]`) names, if the upgrade recorded one.
+pub fn alias(conn: &Connection, owner: Owner, index: usize) -> AppResult<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT secret_id FROM secret_aliases WHERE kind = ?1 AND owner_id = ?2 AND idx = ?3",
+            params![owner.kind(), owner.id(), index as i64],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// The ids of every record `owner` holds.
+pub fn ids_of(conn: &Connection, owner: Owner) -> AppResult<Vec<i64>> {
+    let mut stmt =
+        conn.prepare("SELECT id FROM secrets WHERE owner_kind = ?1 AND owner_id = ?2")?;
+    Ok(stmt
+        .query_map(params![owner.kind(), owner.id()], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// Gives `to` the text of `from` with copies of its records under new ids: a duplicated note
 /// gets its own secrets.
 pub fn copy_all(conn: &Connection, from: Owner, to: Owner, now: i64) -> AppResult<()> {

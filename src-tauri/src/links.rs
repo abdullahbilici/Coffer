@@ -23,6 +23,10 @@ pub fn project(id: i64) -> String {
     format!("{SCHEME}project/{id}")
 }
 
+pub fn folder(id: i64) -> String {
+    format!("{SCHEME}folder/{id}")
+}
+
 /// `handle` without brackets, e.g. `n12.0`.
 pub fn secret(handle: &str) -> String {
     format!("{SCHEME}secret/{handle}")
@@ -53,24 +57,6 @@ pub fn valid(url: &str) -> bool {
         }
         _ => false,
     }
-}
-
-/// `text` with each secret handle (`[n12.0]`) followed by the link that opens it.
-pub fn annotate(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('[') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find(']') else { break };
-        let handle = &after[..end];
-        out.push_str(&rest[..start + 1 + end + 1]);
-        if valid(&secret(handle)) {
-            out.push_str(&format!(" ({})", secret(handle)));
-        }
-        rest = &after[end + 1..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Keeps a link Coffer was asked to open and brings the main window forward to take it.
@@ -139,14 +125,5 @@ mod tests {
             assert!(!valid(bad), "{bad}");
         }
         assert_eq!(secret("n12.0"), "coffer://secret/n12.0");
-    }
-
-    #[test]
-    fn handles_get_their_links() {
-        assert_eq!(
-            annotate("Password: [n12.0], key [p3.1], not [x] or [n4"),
-            "Password: [n12.0] (coffer://secret/n12.0), key [p3.1] (coffer://secret/p3.1), \
-             not [x] or [n4"
-        );
     }
 }

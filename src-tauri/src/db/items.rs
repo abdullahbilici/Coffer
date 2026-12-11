@@ -232,6 +232,16 @@ pub fn move_to(
     expect_changed(changed)
 }
 
+/// Replaces an item's tags without touching its body.
+pub fn set_tags(conn: &Connection, id: i64, tags: &[String], now: i64) -> AppResult<()> {
+    let changed = conn.execute(
+        "UPDATE items SET updated_at = ?2 WHERE id = ?1",
+        params![id, now],
+    )?;
+    expect_changed(changed)?;
+    replace_tags(conn, id, tags)
+}
+
 /// Renames an item without touching its body.
 pub fn rename(conn: &Connection, id: i64, title: &str, now: i64) -> AppResult<()> {
     let changed = conn.execute(

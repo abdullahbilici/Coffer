@@ -7,9 +7,7 @@ use super::{
 };
 use crate::{
     db::{
-        inbox,
         items::{self, Body, Item, ItemRecord, ItemSummary},
-        pins::{PinKind, PinRef},
         secrets::Owner,
     },
     error::AppResult,
@@ -103,15 +101,7 @@ pub fn move_item(
     state.session().require_unlocked()?;
     let conn = state.db();
     ensure_folder_in_project(&conn, folder_id, project_id)?;
-    items::move_to(&conn, id, project_id, folder_id, now_millis())?;
-    // Moving something out of the Inbox is accepting it.
-    inbox::remove(
-        &conn,
-        PinRef {
-            kind: PinKind::Item,
-            id,
-        },
-    )
+    items::move_to(&conn, id, project_id, folder_id, now_millis())
 }
 
 #[tauri::command]

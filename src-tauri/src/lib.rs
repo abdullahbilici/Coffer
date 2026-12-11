@@ -26,9 +26,9 @@ use tauri::Manager;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use commands::{
-    assistant as assistant_cmd, backup as backup_cmd, capture as capture_cmd, folders, items,
-    links as links_cmd, masked as masked_cmd, payments, pins, projects, session as session_cmd,
-    settings, todos, vault,
+    assistant as assistant_cmd, backup as backup_cmd, capture as capture_cmd, changes, folders,
+    items, links as links_cmd, masked as masked_cmd, payments, pins, projects,
+    session as session_cmd, settings, todos, vault,
 };
 pub use mcp::serve as serve_mcp;
 use state::AppState;
@@ -97,7 +97,7 @@ pub fn run() {
             settings::set_clipboard_concealed,
             settings::copy_secret,
             settings::set_mcp_access,
-            settings::set_mcp_create,
+            settings::set_mcp_edit,
             settings::dev_badge,
             settings::mcp_command,
             capture_cmd::set_capture_shortcut,
@@ -134,7 +134,11 @@ pub fn run() {
             masked_cmd::apply_masked_import,
             vault::get_tree,
             vault::check_vault,
-            vault::accept_inbox,
+            changes::list_changes,
+            changes::undo_change,
+            changes::forget_change,
+            changes::empty_trash,
+            changes::clear_changes,
             links_cmd::take_link,
             projects::get_project,
             projects::create_project,

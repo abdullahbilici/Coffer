@@ -9,8 +9,8 @@ import styles from "./Settings.module.css";
 type Props = {
   mcpAccess: boolean;
   onChange: (mcpAccess: boolean) => void;
-  mcpCreate: boolean;
-  onCreateChange: (mcpCreate: boolean) => void;
+  mcpEdit: boolean;
+  onEditChange: (mcpEdit: boolean) => void;
   session: Session;
   run: Run;
   onCopy: Copy;
@@ -21,7 +21,7 @@ type Props = {
  * command that registers Coffer with Claude Code.
  */
 export function IntegrationsSection(props: Props) {
-  const { mcpAccess, onChange, mcpCreate, onCreateChange, session, run, onCopy } = props;
+  const { mcpAccess, onChange, mcpEdit, onEditChange, session, run, onCopy } = props;
   const [command, setCommand] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,10 +34,10 @@ export function IntegrationsSection(props: Props) {
       onChange(on);
     });
 
-  const setCreate = (on: boolean) =>
+  const setEdit = (on: boolean) =>
     run(async () => {
-      await session.withUnlock(() => api.setMcpCreate(on));
-      onCreateChange(on);
+      await session.withUnlock(() => api.setMcpEdit(on));
+      onEditChange(on);
     });
 
   return (
@@ -51,12 +51,12 @@ export function IntegrationsSection(props: Props) {
         />
       </SettingRow>
       {mcpAccess && (
-        <SettingRow label="Allow MCP to create notes">
+        <SettingRow label="Allow MCP to edit">
           <Switch
-            label="Allow MCP to create notes"
+            label="Allow MCP to edit"
             labelHidden
-            checked={mcpCreate}
-            onChange={(on) => void setCreate(on)}
+            checked={mcpEdit}
+            onChange={(on) => void setEdit(on)}
           />
         </SettingRow>
       )}

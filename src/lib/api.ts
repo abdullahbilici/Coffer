@@ -56,8 +56,8 @@ export type Settings = {
   assistant: AssistantSettings;
   /** `coffer --mcp` may answer an MCP client. */
   mcpAccess: boolean;
-  /** While MCP access is on, it may also create projects, folders and notes (into the Inbox). */
-  mcpCreate: boolean;
+  /** While MCP access is on, it may also create, change, move and delete (undoably). */
+  mcpEdit: boolean;
   /** Opens quick capture from any app, e.g. `Alt+Shift+Space` (see `lib/shortcut.ts`). */
   captureShortcut: string | null;
 };
@@ -257,12 +257,40 @@ export type Tree = {
   items: ItemSummary[];
   /** Pinned projects, folders and items in the user's order. */
   pins: PinRef[];
-  /** What `coffer --mcp` created and the owner hasn't accepted or moved yet. */
-  inbox: PinRef[];
+  /** What `coffer --mcp` changed: every change kept (newest first) and deletes in the Trash. */
+  changes: { ids: number[]; trash: number };
   /** Every empty secret in readable text; secure notes aren't read. */
   emptySecrets: EmptySecret[];
   todos: Todo[];
   payments: Payment[];
+};
+
+/** Mirrors `commands::changes::ChangeView`: one write `coffer --mcp` made. */
+export type ChangeView = {
+  id: number;
+  /** Unix millis. */
+  at: number;
+  /** The MCP client, e.g. `claude-code 2.1`; `Coffer` for an undo made here. */
+  client: string;
+  tool: string;
+  summary: string;
+  /** This change undid that one. */
+  undoOf: number | null;
+  undoneBy: number | null;
+  /** A delete still in effect: what it removed is in the Trash. */
+  inTrash: boolean;
+  /** Something it touched changed since; undoing overwrites that. */
+  drifted: boolean;
+  entries: ChangeEntry[];
+};
+
+export type ChangeEntry = {
+  kind: "project" | "folder" | "item" | "todo" | "payment";
+  id: number;
+  title: string;
+  state: "created" | "changed" | "removed";
+  fields: { label: string; before: string | null; after: string | null }[];
+  lines: { op: "same" | "add" | "del" | "gap"; text: string }[];
 };
 
 export type SaveItemInput = {
@@ -364,9 +392,14 @@ export const api = {
   /** Looks for changes another process made; every window reloads if there were. */
   checkVault: () => invoke<boolean>("check_vault"),
   takeLink: () => invoke<string | null>("take_link"),
-  /** Takes entries out of the Inbox; they stay where they are. */
-  acceptInbox: (entries: PinRef[]) => invoke<void>("accept_inbox", { entries }),
-  setMcpCreate: (on: boolean) => invoke<void>("set_mcp_create", { on }),
+  listChanges: () => invoke<ChangeView[]>("list_changes"),
+  /** Undoes a change (with `force`, over what changed since); returns the undo's own id. */
+  undoChange: (id: number, force: boolean) => invoke<number>("undo_change", { id, force }),
+  /** Lets a change go for good: what it deleted leaves the Trash. */
+  forgetChange: (id: number) => invoke<void>("forget_change", { id }),
+  emptyTrash: () => invoke<void>("empty_trash"),
+  clearChanges: () => invoke<void>("clear_changes"),
+  setMcpEdit: (on: boolean) => invoke<void>("set_mcp_edit", { on }),
   setAssistantEnabled: (on: boolean) => invoke<Settings>("set_assistant_enabled", { on }),
   /** Loads the model in the background if it isn't loaded yet; resolves at once. */
   warmUpAssistant: () => invoke<void>("warm_up_assistant"),

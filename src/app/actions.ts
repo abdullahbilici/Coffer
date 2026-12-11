@@ -49,12 +49,17 @@ export type VaultActions = {
   saveTodoDescription: (todo: Todo, description: string) => Promise<void>;
 
   selectPayments: () => void;
-  selectInbox: () => void;
+  selectChanges: () => void;
+  selectTrash: () => void;
   selectEmpty: () => void;
   /** Stores a project's new overview, e.g. with an empty secret filled in. */
   saveOverview: (projectId: number, readme: string) => Promise<void>;
-  /** Resolves once the tree has reloaded without them. */
-  acceptInbox: (entries: PinRef[]) => Promise<void>;
+  /** Undoes an MCP change (restores what it deleted); resolves once the tree has reloaded. */
+  undoChange: (id: number, force: boolean) => Promise<void>;
+  /** Lets a change go for good: what it deleted leaves the Trash. */
+  forgetChange: (id: number) => Promise<void>;
+  emptyTrash: () => Promise<void>;
+  clearChanges: () => Promise<void>;
   editPayment: (id: number | null, projectId: number | null) => void;
   /** Rejects on failure (after a toast) so the editor keeps the draft. */
   savePayment: (input: SavePaymentInput) => Promise<void>;

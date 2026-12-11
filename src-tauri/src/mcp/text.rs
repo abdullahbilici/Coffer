@@ -1,0 +1,330 @@
+//! Writing a text (note body, overview, todo description) as Claude sends it: secrets are
+//! handles. A handle of this text keeps its secret, one from another text moves that secret
+//! here (it leaves the other text), the same handle twice keeps a copy, and `` `!!` `` is an
+//! empty secret. A value is never taken: the server has no key to seal one.
+
+use std::collections::HashSet;
+
+use rusqlite::Connection;
+
+use super::{
+    fail::{Fail, ToolResult},
+    view::Vault,
+};
+use crate::{
+    assistant::draft::names_secret,
+    db::{
+        changes::{Kind, Recorder},
+        secrets::{self as stored, Owner, Record, Spans},
+    },
+    secrets,
+};
+
+const MAX_TEXT_LEN: usize = 100_000;
+
+const NO_VALUES: &str = "Secret values can't be written here: Coffer's server never holds the \
+key. Put `!!` where a new secret goes (Password: `!!`) for the owner to fill in Coffer, or a \
+handle like [s41] to move an existing secret here.";
+
+/// A text ready to store, and the secrets it takes from other texts.
+pub struct Composed {
+    pub template: String,
+    pub spans: Option<Spans>,
+    /// (text it leaves, record id)
+    pub moved: Vec<(Owner, i64)>,
+}
+
+enum Handle {
+    Record(i64),
+    /// An old positional handle: its text and index.
+    Legacy(Owner, usize),
+    Whole(i64),
+}
+
+/// The handle at the start of `text` (after its `[`): the handle and its length with brackets.
+fn handle_at(text: &str) -> Option<(Handle, usize)> {
+    let end = text.find(']')?;
+    let inner = &text[..end];
+    let mut chars = inner.chars();
+    let letter = chars.next()?;
+    let rest = chars.as_str();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let handle = match (letter, rest.split_once('.')) {
+        ('s', None) if digits(rest) => Handle::Record(rest.parse().ok()?),
+        ('n', None) if digits(rest) => Handle::Whole(rest.parse().ok()?),
+        ('n' | 'p' | 't', Some((id, index))) if digits(id) && digits(index) => {
+            let id = id.parse().ok()?;
+            let owner = match letter {
+                'n' => Owner::Item(id),
+                'p' => Owner::Project(id),
+                _ => Owner::Todo(id),
+            };
+            Handle::Legacy(owner, index.parse().ok()?)
+        }
+        _ => return None,
+    };
+    Some((handle, end + 2))
+}
+
+fn owner_label(v: &Vault, owner: Owner) -> String {
+    match owner {
+        Owner::Item(id) => match v.note(id) {
+            Some(n) => format!("note:{id} {}", v.note_path(n)),
+            None => format!("note:{id}"),
+        },
+        Owner::Project(id) => match v.project(id) {
+            Some(p) => format!("project:{id} {} overview", p.name),
+            None => format!("project:{id}"),
+        },
+        Owner::Todo(id) => match v.todo(id) {
+            Some(t) => format!("todo:{id} {}", t.row.title),
+            None => format!("todo:{id}"),
+        },
+    }
+}
+
+fn is_legacy(v: &Vault, owner: Owner) -> bool {
+    match owner {
+        Owner::Item(id) => v
+            .note(id)
+            .and_then(|n| n.text.as_ref())
+            .is_some_and(|t| t.legacy),
+        Owner::Project(id) => v.project(id).is_some_and(|p| p.overview.legacy),
+        Owner::Todo(id) => v.todo(id).is_some_and(|t| t.description.legacy),
+    }
+}
+
+fn not_upgraded(what: &str) -> Fail {
+    Fail::not_upgraded(format!(
+        "{what} can't move yet: Coffer upgrades how it stores secrets the next time it is \
+unlocked. Ask the owner to unlock Coffer once, then try again."
+    ))
+}
+
+/// Checks a text and turns its handles into markers for `owner`.
+pub fn compose(conn: &Connection, v: &Vault, owner: Owner, text: &str) -> ToolResult<Composed> {
+    if text.len() > MAX_TEXT_LEN {
+        return Err(Fail::invalid(
+            "That text is too long (100,000 characters at most).",
+        ));
+    }
+    if !secrets::extract(text).1.is_empty() {
+        return Err(Fail::value_refused(NO_VALUES));
+    }
+    refuse_plain_values(text)?;
+
+    let legacy_here = is_legacy(v, owner);
+    let mut template = String::with_capacity(text.len());
+    let mut records: Vec<Record> = Vec::new();
+    let mut used: HashSet<i64> = HashSet::new();
+    let mut legacy_markers = false;
+    let mut moved: Vec<(Owner, i64)> = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        template.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some((handle, len)) = handle_at(after) else {
+            template.push('[');
+            rest = after;
+            continue;
+        };
+        let shown = &rest[open..open + len];
+        rest = &rest[open + len..];
+        let record = match handle {
+            Handle::Whole(id) => {
+                return Err(Fail::invalid(format!(
+                    "{shown} is the whole text of secure note:{id}; a text can't hold it. Move \
+the note instead."
+                )));
+            }
+            Handle::Legacy(from, index) if from == owner && legacy_here => {
+                legacy_markers = true;
+                template.push_str(&format!("`!{index}!`"));
+                continue;
+            }
+            Handle::Legacy(from, index) => match stored::alias(conn, from, index)? {
+                Some(id) => id,
+                None if is_legacy(v, from) => return Err(not_upgraded(shown)),
+                None => {
+                    return Err(Fail::not_found(format!(
+                        "{shown} is an old handle that no longer names a secret. Read {} again \
+for its handles.",
+                        owner_label(v, from)
+                    )));
+                }
+            },
+            Handle::Record(id) => id,
+        };
+        if legacy_here {
+            return Err(not_upgraded(&format!(
+                "{} still stores its secrets the old way, so {shown}",
+                owner_label(v, owner)
+            )));
+        }
+        let Some(from) = stored::owner_of(conn, record)? else {
+            return Err(Fail::not_found(format!(
+                "There is no secret {shown}. Use the handles get shows."
+            )));
+        };
+        let sealed = stored::get(conn, record)?.1;
+        template.push_str(&format!("`!{}!`", records.len()));
+        if used.insert(record) {
+            if from != owner {
+                moved.push((from, record));
+            }
+            records.push(Record {
+                id: Some(record),
+                sealed,
+            });
+        } else {
+            records.push(Record { id: None, sealed });
+        }
+    }
+    template.push_str(rest);
+    if legacy_markers && !records.is_empty() {
+        return Err(not_upgraded(&owner_label(v, owner)));
+    }
+    let spans = if legacy_markers {
+        stored::load(conn, owner)?.1
+    } else if records.is_empty() {
+        None
+    } else {
+        Some(Spans::Records(records))
+    };
+    Ok(Composed {
+        template,
+        spans,
+        moved,
+    })
+}
+
+/// Whether a field's value looks like a credential rather than words: one token of six or
+/// more characters with a digit or a symbol in it (`hunter2`, `sk_live_…`, not `monthly`).
+fn looks_secret(value: &str) -> bool {
+    let value = value.trim().trim_matches('`');
+    value.chars().count() >= 6
+        && !value.contains(char::is_whitespace)
+        && value.chars().any(|c| !c.is_alphabetic())
+}
+
+/// A line like `Password: hunter2` would keep a secret readable: refused.
+fn refuse_plain_values(text: &str) -> ToolResult<()> {
+    for line in text.lines() {
+        let Some((label, value)) = line.split_once(':') else {
+            continue;
+        };
+        let label = label.trim_start_matches(['-', '*', '#', '|', ' ']);
+        let value = value.trim();
+        let handled =
+            value.contains("`!!`") || value.split('[').skip(1).any(|h| handle_at(h).is_some());
+        if names_secret(label) && !handled && looks_secret(value) {
+            return Err(Fail::value_refused(format!(
+                "The {} line looks like a secret written as plain text. {NO_VALUES}",
+                label.trim()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Stores a composed text for `owner` and takes each moved secret out of the text it left.
+/// Every row it changes is noted in `recorder` first. Returns one line per text a secret left.
+pub fn store(
+    conn: &Connection,
+    v: &Vault,
+    recorder: &mut Recorder,
+    owner: Owner,
+    composed: Composed,
+    now: i64,
+) -> ToolResult<Vec<String>> {
+    let kind = kind_of(owner);
+    recorder.touch_text(conn, kind, owner.id())?;
+    let mut sources: Vec<Owner> = Vec::new();
+    for (from, _) in &composed.moved {
+        if !sources.contains(from) {
+            sources.push(*from);
+            recorder.touch_text(conn, kind_of(*from), from.id())?;
+        }
+    }
+    stored::store(
+        conn,
+        owner,
+        &composed.template,
+        composed.spans.as_ref(),
+        now,
+    )?;
+    touch_updated(conn, owner, now)?;
+    let mut lines = Vec::new();
+    for from in sources {
+        let ids: Vec<i64> = composed
+            .moved
+            .iter()
+            .filter(|(o, _)| *o == from)
+            .map(|(_, id)| *id)
+            .collect();
+        let (template, spans) = stored::load(conn, from)?;
+        let Some(Spans::Records(records)) = spans else {
+            continue;
+        };
+        // The records still there (the moved ones belong to `owner` now and aren't listed).
+        let positions: Vec<Option<usize>> = {
+            let mut next = 0;
+            records
+                .iter()
+                .map(|r| {
+                    if r.id.is_some_and(|id| ids.contains(&id)) {
+                        None
+                    } else {
+                        next += 1;
+                        Some(next - 1)
+                    }
+                })
+                .collect()
+        };
+        let kept: Vec<Record> = records
+            .into_iter()
+            .filter(|r| !r.id.is_some_and(|id| ids.contains(&id)))
+            .collect();
+        let left =
+            secrets::replace_markers(&template, |k| match positions.get(k).copied().flatten() {
+                Some(j) => format!("`!{j}!`"),
+                None => String::new(),
+            });
+        let spans = (!kept.is_empty()).then_some(Spans::Records(kept));
+        stored::store(conn, from, &left, spans.as_ref(), now)?;
+        touch_updated(conn, from, now)?;
+        let handles: Vec<String> = ids.iter().map(|id| format!("[s{id}]")).collect();
+        lines.push(format!(
+            "moved {} here from {}",
+            handles.join(" "),
+            owner_label(v, from)
+        ));
+    }
+    for id in stored::ids_of(conn, owner)? {
+        if !recorder.knows(Kind::Secret, id) {
+            recorder.created(Kind::Secret, id);
+        }
+    }
+    Ok(lines)
+}
+
+pub fn kind_of(owner: Owner) -> Kind {
+    match owner {
+        Owner::Item(_) => Kind::Item,
+        Owner::Project(_) => Kind::Project,
+        Owner::Todo(_) => Kind::Todo,
+    }
+}
+
+fn touch_updated(conn: &Connection, owner: Owner, now: i64) -> ToolResult<()> {
+    let table = match owner {
+        Owner::Item(_) => "items",
+        Owner::Project(_) => "projects",
+        Owner::Todo(_) => "todos",
+    };
+    conn.execute(
+        &format!("UPDATE {table} SET updated_at = ?2 WHERE id = ?1"),
+        rusqlite::params![owner.id(), now],
+    )?;
+    Ok(())
+}

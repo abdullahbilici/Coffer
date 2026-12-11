@@ -29,8 +29,8 @@ use crate::{
 const MAX_RESULT: usize = 6_000;
 const MAX_SEARCH_RESULTS: usize = 20;
 
-/// A read tool: its name, what it does and a JSON schema of its arguments. The assistant and
-/// the MCP server describe the same tools from this one list.
+/// A tool: its name, what it does and a JSON schema of its arguments. The in-app assistant and
+/// the MCP server each describe their own tools with it.
 pub struct Spec {
     pub name: &'static str,
     pub description: &'static str,
@@ -52,11 +52,6 @@ pub fn specs() -> Value {
             })
         })
         .collect()
-}
-
-/// The tools as the MCP server describes them: secrets are handles only.
-pub fn catalog() -> Vec<Spec> {
-    catalog_for(false)
 }
 
 /// `values`: the tools run with the decrypted vault (`run_with`).
@@ -980,9 +975,6 @@ mod tests {
         assert!(todos.contains("PIN [t1.0: todo-pin-4242]"), "{todos}");
         let found = read("search", json!({ "query": "whole" }));
         assert!(found.contains("note 2: Recovery codes"), "{found}");
-        // The MCP server's descriptions never promise values.
-        let mcp = catalog();
-        assert!(mcp.iter().all(|spec| !spec.description.contains("value")));
     }
 
     #[test]

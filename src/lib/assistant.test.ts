@@ -19,7 +19,7 @@ const tree: Tree = {
     },
   ],
   pins: [],
-  inbox: [],
+  changes: { ids: [], trash: 0 },
   emptySecrets: [],
   todos: [],
   payments: [],

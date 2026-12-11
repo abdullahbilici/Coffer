@@ -130,6 +130,24 @@ pub fn update(conn: &Connection, id: i64, record: &TodoRecord, now: i64) -> AppR
     Ok(())
 }
 
+/// Changes a todo's title, project, due date and linked note, leaving its description.
+pub fn set_fields(
+    conn: &Connection,
+    id: i64,
+    title: &str,
+    project_id: Option<i64>,
+    due_date: Option<&str>,
+    item_id: Option<i64>,
+    now: i64,
+) -> AppResult<()> {
+    let changed = conn.execute(
+        "UPDATE todos SET title = ?2, project_id = ?3, due_date = ?4, item_id = ?5,
+         updated_at = ?6 WHERE id = ?1",
+        params![id, title, project_id, due_date, item_id, now],
+    )?;
+    expect_changed(changed)
+}
+
 pub fn set_done(conn: &Connection, id: i64, done: bool, now: i64) -> AppResult<()> {
     let changed = conn.execute(
         "UPDATE todos SET done = ?2, updated_at = ?3 WHERE id = ?1",

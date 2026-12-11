@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronsDownUp,
-  Inbox,
+  History,
   ListTodo,
   LockKeyholeOpen,
   Plus,
   Search,
   Sparkles,
+  Trash2,
   Wallet,
   X,
   type LucideIcon,
@@ -48,12 +49,14 @@ type Props = {
   onSettings: () => void;
   /** The assistant is switched on, so it has a place here. */
   assistant: boolean;
+  /** The newest MCP change the Changes place has shown; newer ones are counted. */
+  changesSeen: number;
   actions: VaultActions;
 };
 
 export function Sidebar(props: Props) {
   const { tree, selection, expanded, onToggle, onExpand, query, onQueryChange, actions } = props;
-  const { edit, onEdit } = props;
+  const { edit, onEdit, changesSeen } = props;
   const searchRef = useRef<HTMLInputElement>(null);
 
   const projectNodes = useMemo(() => buildProjectTree(tree), [tree]);
@@ -102,13 +105,22 @@ export function Sidebar(props: Props) {
       </div>
 
       <nav className={styles.places} aria-label="Places">
-        {tree.inbox.length > 0 && (
+        {tree.changes.ids.length > 0 && (
           <PlaceRow
-            icon={Inbox}
-            label="Inbox"
-            selected={selection?.kind === "inbox"}
-            count={tree.inbox.length}
-            onClick={actions.selectInbox}
+            icon={History}
+            label="Changes"
+            selected={selection?.kind === "changes"}
+            count={tree.changes.ids.filter((id) => id > changesSeen).length}
+            onClick={actions.selectChanges}
+          />
+        )}
+        {tree.changes.trash > 0 && (
+          <PlaceRow
+            icon={Trash2}
+            label="Trash"
+            selected={selection?.kind === "trash"}
+            count={tree.changes.trash}
+            onClick={actions.selectTrash}
           />
         )}
         {tree.emptySecrets.length > 0 && (

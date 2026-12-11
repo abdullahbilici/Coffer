@@ -216,10 +216,14 @@ export function useVaultActions({
       deleteTodo: (id) => run(() => deleteWithExit(agendaKey.todo(id), () => api.deleteTodo(id))),
 
       selectPayments: () => select({ kind: "payments" }),
-      selectInbox: () => select({ kind: "inbox" }),
+      selectChanges: () => select({ kind: "changes" }),
+      selectTrash: () => select({ kind: "trash" }),
       selectEmpty: () => select({ kind: "empty" }),
       saveOverview: (projectId, readme) => mutate(() => api.updateProjectReadme(projectId, readme)),
-      acceptInbox: (entries) => mutate(() => api.acceptInbox(entries)),
+      undoChange: (id, force) => mutate(() => api.undoChange(id, force)),
+      forgetChange: (id) => mutate(() => api.forgetChange(id)),
+      emptyTrash: () => mutate(() => api.emptyTrash()),
+      clearChanges: () => mutate(() => api.clearChanges()),
       selectAssistant: () => select({ kind: "assistant" }),
       editPayment: (id, projectId) =>
         guarded(() => select({ kind: "paymentEditor", id, projectId })),
