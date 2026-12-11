@@ -70,7 +70,9 @@ pub fn apply(conn: &Connection, rows: VaultRows, chosen: &[i64]) -> AppResult<Ve
     Ok(created)
 }
 
-fn merge(conn: &Connection, rows: VaultRows, chosen: &[i64]) -> AppResult<Vec<String>> {
+fn merge(conn: &Connection, mut rows: VaultRows, chosen: &[i64]) -> AppResult<Vec<String>> {
+    // The backup's secrets join the vault as new records, never as the vault's own.
+    rows.forget_secret_ids();
     let now = now_millis();
     let chosen: HashSet<i64> = chosen.iter().copied().collect();
     let current = vault::dump(conn)?;
@@ -258,7 +260,7 @@ mod tests {
     use super::*;
     use crate::{
         backup,
-        commands::sealing::{open_with, seal_inline_with, seal_with},
+        commands::sealing::{open_inline_with, open_with, seal_inline_with, seal_with},
         crypto::VaultKey,
         db::{items::Body, open_in_memory},
     };
@@ -326,10 +328,10 @@ mod tests {
         let item = rows.items.iter().find(|i| i.id == id).unwrap();
         match &item.body {
             Body::Plain(text) => text.clone(),
-            Body::Inline { template, secrets } => {
-                open_with(key, Some(template), secrets).unwrap().to_string()
-            }
-            Body::Secure(sealed) => open_with(key, None, sealed).unwrap().to_string(),
+            Body::Inline { template, secrets } => open_inline_with(key, template, secrets)
+                .unwrap()
+                .to_string(),
+            Body::Secure(sealed) => open_with(key, sealed).unwrap().to_string(),
         }
     }
 

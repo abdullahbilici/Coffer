@@ -1,7 +1,10 @@
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use super::{SecureBody, expect_changed};
+use super::{
+    Change, expect_changed,
+    secrets::{self as stored, Owner, Spans},
+};
 use crate::error::AppResult;
 
 #[derive(Serialize)]
@@ -13,7 +16,7 @@ pub struct Todo {
     /// An optional linked note.
     pub item_id: Option<i64>,
     pub title: String,
-    /// Markdown. With inline secrets this is the `` `!0!` ``-marker template; the full text
+    /// Markdown. With inline secrets this is the positional `` `!0!` ``-marker template; the full text
     /// goes through `reveal_todo`.
     pub description: String,
     pub has_secrets: bool,
@@ -28,22 +31,28 @@ pub struct TodoRecord<'a> {
     pub project_id: Option<i64>,
     pub item_id: Option<i64>,
     pub title: &'a str,
-    /// Plain text or a marker template.
+    /// Plain text or a positional marker template.
     pub description: &'a str,
-    pub secrets: Option<&'a SecureBody>,
+    pub secrets: Option<&'a Spans>,
     pub due_date: Option<&'a str>,
 }
 
-const COLUMNS: &str = "id, project_id, item_id, title, description, due_date, done, created_at,
-     updated_at, ciphertext IS NOT NULL AS has_secrets";
+fn columns() -> String {
+    format!(
+        "id, project_id, item_id, title, description, due_date, done, created_at, updated_at,
+         (ciphertext IS NOT NULL OR {}) AS has_secrets",
+        stored::exists_sql("todo", "todos.id")
+    )
+}
 
 fn to_todo(row: &rusqlite::Row) -> rusqlite::Result<Todo> {
+    let description: String = row.get("description")?;
     Ok(Todo {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
         item_id: row.get("item_id")?,
         title: row.get("title")?,
-        description: row.get("description")?,
+        description: stored::positional_text(&description),
         has_secrets: row.get("has_secrets")?,
         due_date: row.get("due_date")?,
         done: row.get("done")?,
@@ -55,7 +64,8 @@ fn to_todo(row: &rusqlite::Row) -> rusqlite::Result<Todo> {
 /// Todos by due date (undated last), then by creation.
 pub fn list(conn: &Connection) -> AppResult<Vec<Todo>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM todos ORDER BY due_date IS NULL, due_date, created_at"
+        "SELECT {} FROM todos ORDER BY due_date IS NULL, due_date, created_at",
+        columns()
     ))?;
     let rows = stmt.query_map([], to_todo)?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -63,48 +73,61 @@ pub fn list(conn: &Connection) -> AppResult<Vec<Todo>> {
 
 pub fn get(conn: &Connection, id: i64) -> AppResult<Todo> {
     Ok(conn.query_row(
-        &format!("SELECT {COLUMNS} FROM todos WHERE id = ?1"),
+        &format!("SELECT {} FROM todos WHERE id = ?1", columns()),
         [id],
         to_todo,
     )?)
 }
 
 pub fn insert(conn: &Connection, record: &TodoRecord, now: i64) -> AppResult<i64> {
-    conn.execute(
-        "INSERT INTO todos (project_id, item_id, title, description, nonce, ciphertext, due_date,
-         created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+    let tx = Change::begin(conn)?;
+    tx.execute(
+        "INSERT INTO todos (project_id, item_id, title, due_date, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
         params![
             record.project_id,
             record.item_id,
             record.title,
-            record.description,
-            record.secrets.map(|s| &s.nonce),
-            record.secrets.map(|s| &s.ciphertext),
             record.due_date,
             now
         ],
     )?;
-    Ok(conn.last_insert_rowid())
+    let id = tx.last_insert_rowid();
+    stored::store(
+        &tx,
+        Owner::Todo(id),
+        record.description,
+        record.secrets,
+        now,
+    )?;
+    tx.commit()?;
+    Ok(id)
 }
 
 pub fn update(conn: &Connection, id: i64, record: &TodoRecord, now: i64) -> AppResult<()> {
-    let changed = conn.execute(
-        "UPDATE todos SET project_id = ?2, item_id = ?3, title = ?4, description = ?5, nonce = ?6,
-         ciphertext = ?7, due_date = ?8, updated_at = ?9 WHERE id = ?1",
+    let tx = Change::begin(conn)?;
+    let changed = tx.execute(
+        "UPDATE todos SET project_id = ?2, item_id = ?3, title = ?4, due_date = ?5,
+         updated_at = ?6 WHERE id = ?1",
         params![
             id,
             record.project_id,
             record.item_id,
             record.title,
-            record.description,
-            record.secrets.map(|s| &s.nonce),
-            record.secrets.map(|s| &s.ciphertext),
             record.due_date,
             now
         ],
     )?;
-    expect_changed(changed)
+    expect_changed(changed)?;
+    stored::store(
+        &tx,
+        Owner::Todo(id),
+        record.description,
+        record.secrets,
+        now,
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 pub fn set_done(conn: &Connection, id: i64, done: bool, now: i64) -> AppResult<()> {
@@ -119,21 +142,12 @@ pub fn delete(conn: &Connection, id: i64) -> AppResult<()> {
     expect_changed(conn.execute("DELETE FROM todos WHERE id = ?1", [id])?)
 }
 
-/// The template and sealed secrets of a todo description that has any.
-pub fn description_secrets(conn: &Connection, id: i64) -> AppResult<(String, SecureBody)> {
-    Ok(conn.query_row(
-        "SELECT description, nonce, ciphertext FROM todos WHERE id = ?1 AND ciphertext IS NOT NULL",
-        [id],
-        |row| {
-            Ok((
-                row.get("description")?,
-                SecureBody {
-                    nonce: row.get("nonce")?,
-                    ciphertext: row.get("ciphertext")?,
-                },
-            ))
-        },
-    )?)
+/// The positional template and sealed secrets of a todo description that has any.
+pub fn description_secrets(conn: &Connection, id: i64) -> AppResult<(String, Spans)> {
+    match stored::load(conn, Owner::Todo(id))? {
+        (template, Some(spans)) => Ok((template, spans)),
+        (_, None) => Err(crate::error::AppError::NotFound),
+    }
 }
 
 #[cfg(test)]

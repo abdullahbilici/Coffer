@@ -5,6 +5,7 @@ pub mod items;
 pub mod payments;
 pub mod pins;
 pub mod projects;
+pub mod secrets;
 pub mod settings;
 pub mod todos;
 pub mod vault;
@@ -15,7 +16,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::{
     error::{AppError, AppResult},
-    secrets,
+    secrets as markup,
 };
 
 enum Migration {
@@ -183,6 +184,41 @@ const MIGRATIONS: &[Migration] = &[
     END;
 "#,
     ),
+    // One sealed record per inline secret, so a secret can move between texts without the key.
+    // A text's template names its records by id (`` `!41!` ``). Texts still holding a sealed
+    // list (their old ciphertext column set) are converted on the next unlock
+    // (`commands::sealing::upgrade`), which records their old positional handles as aliases.
+    Migration::Sql(
+        r#"
+    CREATE TABLE secrets (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_kind TEXT    NOT NULL CHECK (owner_kind IN ('item', 'project', 'todo')),
+        owner_id   INTEGER NOT NULL,
+        nonce      BLOB    NOT NULL,
+        ciphertext BLOB    NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX secrets_owner ON secrets (owner_kind, owner_id);
+
+    CREATE TABLE secret_aliases (
+        kind      TEXT    NOT NULL CHECK (kind IN ('item', 'project', 'todo')),
+        owner_id  INTEGER NOT NULL,
+        idx       INTEGER NOT NULL,
+        secret_id INTEGER NOT NULL,
+        PRIMARY KEY (kind, owner_id, idx)
+    );
+
+    CREATE TRIGGER secrets_item_gone AFTER DELETE ON items BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'item' AND owner_id = old.id;
+    END;
+    CREATE TRIGGER secrets_project_gone AFTER DELETE ON projects BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'project' AND owner_id = old.id;
+    END;
+    CREATE TRIGGER secrets_todo_gone AFTER DELETE ON todos BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'todo' AND owner_id = old.id;
+    END;
+"#,
+    ),
 ];
 
 fn upgrade_secret_markers(conn: &Connection) -> AppResult<()> {
@@ -198,7 +234,7 @@ fn upgrade_secret_markers(conn: &Connection) -> AppResult<()> {
         for (id, template) in rows {
             conn.execute(
                 &format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1"),
-                rusqlite::params![id, secrets::upgrade_legacy_markers(&template)],
+                rusqlite::params![id, markup::upgrade_legacy_markers(&template)],
             )?;
         }
     }
@@ -281,6 +317,7 @@ fn migrate_to(conn: &Connection, target: usize) -> AppResult<()> {
 }
 
 /// An AES-GCM ciphertext and its nonce.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecureBody {
     pub nonce: Vec<u8>,
     pub ciphertext: Vec<u8>,

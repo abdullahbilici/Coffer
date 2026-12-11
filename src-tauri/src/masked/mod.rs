@@ -30,13 +30,14 @@ use zeroize::Zeroizing;
 use crate::{
     commands::{
         required_name,
-        sealing::{open_spans, open_with, seal_inline_with, seal_with},
+        sealing::{open_spans, open_with, previous_spans, reseal_inline_with, seal_with},
     },
     crypto::VaultKey,
     db::{
-        Change, SecureBody, folders,
+        Change, folders,
         items::{self, Body, ItemRecord},
         projects,
+        secrets::{Owner, Spans},
         vault::{self, FolderRow, ItemRow, ProjectRow, VaultRows},
     },
     error::{AppError, AppResult},
@@ -391,13 +392,13 @@ impl Values<'_> {
             // A secure note's whole body.
             let item = self.rows.items.iter().find(|i| i.id == id);
             return match item.map(|i| &i.body) {
-                Some(Body::Secure(sealed)) if letter == 'n' => open_with(self.key, None, sealed),
+                Some(Body::Secure(sealed)) if letter == 'n' => open_with(self.key, sealed),
                 _ => Err(missing()),
             };
         };
         let index: usize = index.parse().map_err(|_| missing())?;
         if !self.spans.contains_key(&(letter, id)) {
-            let sealed: Option<&SecureBody> = match letter {
+            let sealed: Option<&Spans> = match letter {
                 'n' => self
                     .rows
                     .items
@@ -1020,7 +1021,11 @@ pub fn apply(conn: &Connection, key: &VaultKey, copy: &Masked, token: &str) -> A
                 let body = match body {
                     Some((masked, secure)) => {
                         let text = planner.unmask(&masked, secure)?;
-                        sealed_body(key, &text, secure)?
+                        let previous = match note {
+                            Some(note) => previous_spans(&tx, Owner::Item(note))?,
+                            None => None,
+                        };
+                        sealed_body(key, &text, secure, previous.as_ref())?
                     }
                     None => {
                         let note = note.expect("a kept body belongs to a stored note");
@@ -1057,7 +1062,8 @@ fn set_overview(
     now: i64,
 ) -> AppResult<()> {
     let text = planner.unmask(masked, false)?;
-    match seal_inline_with(planner.key, &text)? {
+    let previous = previous_spans(conn, Owner::Project(project))?;
+    match reseal_inline_with(planner.key, &text, previous.as_ref())? {
         Some((template, sealed)) => {
             projects::update_readme(conn, project, &template, Some(&sealed), now)
         }
@@ -1065,28 +1071,29 @@ fn set_overview(
     }
 }
 
-fn sealed_body(key: &VaultKey, text: &str, secure: bool) -> AppResult<Body> {
+fn sealed_body(
+    key: &VaultKey,
+    text: &str,
+    secure: bool,
+    previous: Option<&Spans>,
+) -> AppResult<Body> {
     if secure {
         return Ok(Body::Secure(seal_with(key, text)?));
     }
-    Ok(match seal_inline_with(key, text)? {
+    Ok(match reseal_inline_with(key, text, previous)? {
         Some((template, secrets)) => Body::Inline { template, secrets },
         None => Body::Plain(text.to_string()),
     })
 }
 
-/// The stored body as it is, sealed parts untouched.
+/// The stored body as it is, sealed parts (and secret records) untouched.
 fn stored_body(body: &Body) -> Body {
-    let copy = |s: &SecureBody| SecureBody {
-        nonce: s.nonce.clone(),
-        ciphertext: s.ciphertext.clone(),
-    };
     match body {
         Body::Plain(text) => Body::Plain(text.clone()),
-        Body::Secure(sealed) => Body::Secure(copy(sealed)),
+        Body::Secure(sealed) => Body::Secure(sealed.clone()),
         Body::Inline { template, secrets } => Body::Inline {
             template: template.clone(),
-            secrets: copy(secrets),
+            secrets: secrets.clone(),
         },
     }
 }
@@ -1099,6 +1106,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::commands::sealing::{open_inline_with, seal_inline_with};
     use crate::db::{
         open_in_memory,
         todos::{self, TodoRecord},
@@ -1142,14 +1150,14 @@ mod tests {
             acme,
             Some(infra),
             "Stripe",
-            sealed_body(key, &stripe, false).unwrap(),
+            sealed_body(key, &stripe, false, None).unwrap(),
         );
         note(
             &conn,
             acme,
             None,
             "Restic",
-            sealed_body(key, SECRETS[2], true).unwrap(),
+            sealed_body(key, SECRETS[2], true, None).unwrap(),
         );
         note(
             &conn,
@@ -1199,10 +1207,10 @@ mod tests {
         let item = rows.items.iter().find(|i| i.title == title).unwrap();
         let text = match &item.body {
             Body::Plain(text) => text.clone(),
-            Body::Inline { template, secrets } => {
-                open_with(key, Some(template), secrets).unwrap().to_string()
-            }
-            Body::Secure(sealed) => open_with(key, None, sealed).unwrap().to_string(),
+            Body::Inline { template, secrets } => open_inline_with(key, template, secrets)
+                .unwrap()
+                .to_string(),
+            Body::Secure(sealed) => open_with(key, sealed).unwrap().to_string(),
         };
         (item.project_id, item.folder_id, text)
     }

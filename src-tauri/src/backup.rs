@@ -25,10 +25,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use zeroize::Zeroizing;
 
 use crate::{
-    commands::sealing::{open_with, seal_inline_with, seal_with},
+    commands::sealing::{open_inline_with, open_with, seal_inline_with, seal_with},
     crypto::{self, VaultKey},
     db::{
         items::Body,
+        secrets::Spans,
         settings,
         vault::{self, FolderRow, ItemRow, PaymentRow, ProjectRow, TodoRow, VaultRows},
     },
@@ -49,7 +50,7 @@ const NONCE_LEN: usize = 12;
 const HEADER_LEN: usize = MAGIC.len() + 1 + 12 + SALT_LEN + NONCE_LEN;
 /// Bumped when the snapshot JSON changes shape; older readers refuse newer snapshots.
 /// 2 added todos and payments (missing in format 1 files, read as none).
-const SNAPSHOT_FORMAT: u32 = 2;
+const SNAPSHOT_FORMAT: u32 = 3;
 
 /// 64 MiB, 3 passes: about a third of a second on Apple silicon.
 const KDF: KdfParams = KdfParams {
@@ -288,6 +289,10 @@ struct ProjectData {
     pin_order: Option<i64>,
     created_at: i64,
     updated_at: i64,
+    /// The record id of each secret in the text, in order (format 3), so a restore keeps
+    /// their handles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    secret_ids: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -315,6 +320,10 @@ struct ItemData {
     pin_order: Option<i64>,
     created_at: i64,
     updated_at: i64,
+    /// The record id of each secret in the text, in order (format 3), so a restore keeps
+    /// their handles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    secret_ids: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -330,6 +339,10 @@ struct TodoData {
     done: bool,
     created_at: i64,
     updated_at: i64,
+    /// The record id of each secret in the text, in order (format 3), so a restore keeps
+    /// their handles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    secret_ids: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -354,6 +367,11 @@ struct PriceData {
     amount: i64,
 }
 
+/// The record ids of a text's secrets; none for a legacy text.
+fn ids(spans: Option<&Spans>) -> Vec<i64> {
+    spans.map_or_else(Vec::new, |s| s.ids().into_iter().flatten().collect())
+}
+
 /// The whole vault, decrypted, as JSON.
 pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<Vec<u8>>> {
     let rows = vault::dump(conn)?;
@@ -362,13 +380,14 @@ pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<V
         .into_iter()
         .map(|p| {
             let readme = match &p.readme_secrets {
-                Some(sealed) => open_with(key, Some(&p.readme), sealed)?,
+                Some(sealed) => open_inline_with(key, &p.readme, sealed)?,
                 None => Zeroizing::new(p.readme),
             };
             Ok(ProjectData {
                 id: p.id,
                 name: p.name,
                 readme,
+                secret_ids: ids(p.readme_secrets.as_ref()),
                 pin_order: p.pin_order,
                 created_at: p.created_at,
                 updated_at: p.updated_at,
@@ -391,12 +410,14 @@ pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<V
         .items
         .into_iter()
         .map(|i| {
-            let (secure, body) = match i.body {
-                Body::Plain(text) => (false, Zeroizing::new(text)),
-                Body::Secure(sealed) => (true, open_with(key, None, &sealed)?),
-                Body::Inline { template, secrets } => {
-                    (false, open_with(key, Some(&template), &secrets)?)
-                }
+            let (secure, body, secret_ids) = match i.body {
+                Body::Plain(text) => (false, Zeroizing::new(text), Vec::new()),
+                Body::Secure(sealed) => (true, open_with(key, &sealed)?, Vec::new()),
+                Body::Inline { template, secrets } => (
+                    false,
+                    open_inline_with(key, &template, &secrets)?,
+                    ids(Some(&secrets)),
+                ),
             };
             Ok(ItemData {
                 id: i.id,
@@ -405,6 +426,7 @@ pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<V
                 title: i.title,
                 secure,
                 body,
+                secret_ids,
                 tags: i.tags,
                 pin_order: i.pin_order,
                 created_at: i.created_at,
@@ -417,15 +439,17 @@ pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<V
         .into_iter()
         .map(|t| {
             let description = match &t.secrets {
-                Some(sealed) => open_with(key, Some(&t.description), sealed)?,
+                Some(sealed) => open_inline_with(key, &t.description, sealed)?,
                 None => Zeroizing::new(t.description),
             };
+            let secret_ids = ids(t.secrets.as_ref());
             Ok(TodoData {
                 id: t.id,
                 project_id: t.project_id,
                 item_id: t.item_id,
                 title: t.title,
                 description,
+                secret_ids,
                 due_date: t.due_date,
                 done: t.done,
                 created_at: t.created_at,
@@ -481,7 +505,7 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
         .into_iter()
         .map(|p| {
             let (readme, readme_secrets) = match seal_inline_with(key, &p.readme)? {
-                Some((template, sealed)) => (template, Some(sealed)),
+                Some((template, sealed)) => (template, Some(sealed.with_ids(&p.secret_ids))),
                 None => (p.readme.to_string(), None),
             };
             Ok(ProjectRow {
@@ -515,7 +539,10 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
                 Body::Secure(seal_with(key, &i.body)?)
             } else {
                 match seal_inline_with(key, &i.body)? {
-                    Some((template, secrets)) => Body::Inline { template, secrets },
+                    Some((template, secrets)) => Body::Inline {
+                        template,
+                        secrets: secrets.with_ids(&i.secret_ids),
+                    },
                     None => Body::Plain(i.body.to_string()),
                 }
             };
@@ -537,7 +564,7 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
         .into_iter()
         .map(|t| {
             let (description, secrets) = match seal_inline_with(key, &t.description)? {
-                Some((template, sealed)) => (template, Some(sealed)),
+                Some((template, sealed)) => (template, Some(sealed.with_ids(&t.secret_ids))),
                 None => (t.description.to_string(), None),
             };
             Ok(TodoRow {

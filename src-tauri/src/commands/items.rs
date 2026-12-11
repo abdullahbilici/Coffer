@@ -3,13 +3,14 @@ use tauri::State;
 
 use super::{
     ensure_folder_in_project, required_name,
-    sealing::{open, seal, seal_inline},
+    sealing::{open_encrypted, previous_spans, reseal_inline, seal},
 };
 use crate::{
     db::{
         inbox,
-        items::{self, Body, Encrypted, Item, ItemRecord, ItemSummary},
+        items::{self, Body, Item, ItemRecord, ItemSummary},
         pins::{PinKind, PinRef},
+        secrets::Owner,
     },
     error::AppResult,
     state::AppState,
@@ -38,8 +39,8 @@ pub fn get_item(state: State<AppState>, id: i64) -> AppResult<Item> {
 #[tauri::command]
 pub fn reveal_item(state: State<AppState>, id: i64) -> AppResult<String> {
     state.session().require_entered()?;
-    let Encrypted { template, sealed } = items::encrypted(&state.db(), id)?;
-    open(&state, template.as_deref(), &sealed)
+    let encrypted = items::encrypted(&state.db(), id)?;
+    Ok(open_encrypted(&state.session().active_key()?, &encrypted)?.to_string())
 }
 
 #[tauri::command]
@@ -64,7 +65,11 @@ pub fn save_item(state: State<AppState>, input: SaveItemInput) -> AppResult<Item
     let body = if input.secure {
         Body::Secure(seal(&state, &input.body)?)
     } else {
-        match seal_inline(&state, &input.body)? {
+        let previous = match input.id {
+            Some(id) => previous_spans(&conn, Owner::Item(id))?,
+            None => None,
+        };
+        match reseal_inline(&state, &input.body, previous.as_ref())? {
             Some((template, secrets)) => Body::Inline { template, secrets },
             None => Body::Plain(input.body),
         }

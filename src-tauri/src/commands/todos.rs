@@ -3,11 +3,14 @@ use tauri::State;
 
 use super::{
     required_name,
-    sealing::{open, seal_inline},
+    sealing::{open_inline, previous_spans, reseal_inline},
     valid_date,
 };
 use crate::{
-    db::todos::{self, Todo, TodoRecord},
+    db::{
+        secrets::Owner,
+        todos::{self, Todo, TodoRecord},
+    },
     error::AppResult,
     state::AppState,
     time::now_millis,
@@ -28,8 +31,8 @@ pub struct SaveTodoInput {
 #[tauri::command]
 pub fn reveal_todo(state: State<AppState>, id: i64) -> AppResult<String> {
     state.session().require_entered()?;
-    let (template, sealed) = todos::description_secrets(&state.db(), id)?;
-    open(&state, Some(&template), &sealed)
+    let (template, spans) = todos::description_secrets(&state.db(), id)?;
+    open_inline(&state, &template, &spans)
 }
 
 #[tauri::command]
@@ -39,7 +42,11 @@ pub fn save_todo(state: State<AppState>, input: SaveTodoInput) -> AppResult<Todo
     let due_date = input.due_date.as_deref().map(valid_date).transpose()?;
     let conn = state.db();
 
-    let sealed = seal_inline(&state, &input.description)?;
+    let previous = match input.id {
+        Some(id) => previous_spans(&conn, Owner::Todo(id))?,
+        None => None,
+    };
+    let sealed = reseal_inline(&state, &input.description, previous.as_ref())?;
     let (description, secrets) = match &sealed {
         Some((template, secrets)) => (template.as_str(), Some(secrets)),
         None => (input.description.as_str(), None),

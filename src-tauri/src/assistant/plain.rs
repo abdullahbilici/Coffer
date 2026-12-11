@@ -15,7 +15,10 @@ use super::{
 use crate::{
     commands::sealing::{open_spans, open_with},
     crypto::VaultKey,
-    db::{items, projects, todos},
+    db::{
+        items::{self, Encrypted},
+        projects, todos,
+    },
     error::{AppError, AppResult},
     secrets,
 };
@@ -35,15 +38,15 @@ impl Plain {
             if !item.secure && !item.has_secrets {
                 continue;
             }
-            let encrypted = items::encrypted(conn, item.id)?;
-            if encrypted.template.is_some() {
-                plain
-                    .spans
-                    .insert((Source::Note, item.id), open_spans(key, &encrypted.sealed)?);
-            } else {
-                plain
-                    .secure
-                    .insert(item.id, open_with(key, None, &encrypted.sealed)?);
+            match items::encrypted(conn, item.id)? {
+                Encrypted::Inline { spans, .. } => {
+                    plain
+                        .spans
+                        .insert((Source::Note, item.id), open_spans(key, &spans)?);
+                }
+                Encrypted::Secure(sealed) => {
+                    plain.secure.insert(item.id, open_with(key, &sealed)?);
+                }
             }
         }
         for project in projects::list(conn)? {

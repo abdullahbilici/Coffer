@@ -1,5 +1,5 @@
-//! `coffer://` links: `note/12`, `project/3`, `folder/7` and `secret/n12.0` (a secret's handle,
-//! see `assistant::handles`) open the main window there. The latest link waits until the main
+//! `coffer://` links: `note/12`, `project/3`, `folder/7` and `secret/s41` or `secret/n12.0` (a
+//! secret's handle, see `assistant::handles`) open the main window there. The latest link waits until the main
 //! window takes it (`take`), so one that launched Coffer, or came while it was locked, isn't
 //! lost.
 
@@ -40,6 +40,9 @@ pub fn valid(url: &str) -> bool {
     match kind {
         "note" | "project" | "folder" => digits(target),
         "secret" => {
+            if let Some(id) = target.strip_prefix('s') {
+                return digits(id);
+            }
             let Some(rest) = target.strip_prefix(['n', 'p', 't']) else {
                 return false;
             };
@@ -84,6 +87,23 @@ pub fn receive(app: &AppHandle, url: &str) {
     let _ = app.emit_to(MAIN_LABEL, OPEN_LINK, ());
 }
 
+/// `url` with a stored secret's handle (`secret/s41`) turned into the handle the main window
+/// finds it by: its text and position (`secret/n12.0`). Anything else is returned as it is.
+pub fn locate(conn: &rusqlite::Connection, url: String) -> crate::error::AppResult<String> {
+    let id = url
+        .strip_prefix(SCHEME)
+        .and_then(|rest| rest.strip_prefix("secret/s"))
+        .and_then(|id| id.parse::<i64>().ok());
+    let Some(id) = id else { return Ok(url) };
+    use crate::db::secrets::{self, Owner};
+    Ok(match secrets::locate(conn, id)? {
+        Some((Owner::Item(note), at)) => secret(&format!("n{note}.{at}")),
+        Some((Owner::Project(project), at)) => secret(&format!("p{project}.{at}")),
+        Some((Owner::Todo(todo), at)) => secret(&format!("t{todo}.{at}")),
+        None => url,
+    })
+}
+
 /// The waiting link, once.
 pub fn take() -> Option<String> {
     PENDING.lock().expect("link lock poisoned").take()
@@ -103,6 +123,7 @@ mod tests {
             "coffer://secret/n12",
             "coffer://secret/p3.1",
             "coffer://secret/t4.0",
+            "coffer://secret/s41",
         ] {
             assert!(valid(ok), "{ok}");
         }
