@@ -588,21 +588,6 @@ pub fn open_rows(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
     import(json, key)
 }
 
-/// Writes the vault to `path` as a backup sealed with `passphrase`, whatever the backup
-/// settings say (the dev export of a dev vault). Slow (Argon2id).
-#[cfg(debug_assertions)]
-pub fn write_with_passphrase(
-    conn: &Connection,
-    key: &VaultKey,
-    passphrase: &str,
-    path: &Path,
-) -> AppResult<()> {
-    let backup_key = BackupKey::derive(passphrase, KDF, random()?)?;
-    let file = seal_file(&export(conn, key)?, &backup_key)?;
-    fs::write(path, file)?;
-    Ok(())
-}
-
 /// The key a "before restore" snapshot is sealed with: the backup key when one is set up, else
 /// one derived from the passphrase of the file being restored, so the snapshot always opens with
 /// a passphrase the user has. Slow (Argon2id): call it off the main thread.

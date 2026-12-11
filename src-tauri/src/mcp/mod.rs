@@ -91,16 +91,12 @@ fn run(server: &mut Server, reader: impl BufRead, mut writer: impl Write) -> io:
 }
 
 fn vault_path() -> AppResult<PathBuf> {
-    Ok(app_dir()?.join(crate::db_file()))
-}
-
-/// `~/Library/Application Support/<identifier>`, where the app keeps its vault files.
-pub(crate) fn app_dir() -> AppResult<PathBuf> {
     let home =
         std::env::var_os("HOME").ok_or_else(|| AppError::File("HOME is not set".to_string()))?;
     Ok(PathBuf::from(home)
         .join("Library/Application Support")
-        .join(IDENTIFIER))
+        .join(IDENTIFIER)
+        .join(crate::db_file()))
 }
 
 /// The `claude mcp add` command for this binary. Dev builds register under another name and

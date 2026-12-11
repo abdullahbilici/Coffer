@@ -29,8 +29,6 @@ use commands::{
     links as links_cmd, masked as masked_cmd, payments, pins, projects, session as session_cmd,
     settings, todos, vault,
 };
-#[cfg(debug_assertions)]
-pub use dev::export_backup as dev_export_backup;
 pub use mcp::serve as serve_mcp;
 use state::AppState;
 
