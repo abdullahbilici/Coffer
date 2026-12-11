@@ -10,6 +10,7 @@ mod db;
 mod dev;
 mod error;
 mod lock_events;
+mod masked;
 mod mcp;
 mod secrets;
 #[cfg(debug_assertions)]
@@ -22,7 +23,7 @@ use tauri::Manager;
 
 use commands::{
     assistant as assistant_cmd, backup as backup_cmd, capture as capture_cmd, folders, items,
-    payments, pins, projects, session as session_cmd, settings, todos, vault,
+    masked as masked_cmd, payments, pins, projects, session as session_cmd, settings, todos, vault,
 };
 pub use mcp::serve as serve_mcp;
 use state::AppState;
@@ -99,6 +100,9 @@ pub fn run() {
             backup_cmd::set_backup_dir,
             backup_cmd::set_backup_auto,
             backup_cmd::restore_backup,
+            masked_cmd::export_masked,
+            masked_cmd::preview_masked_import,
+            masked_cmd::apply_masked_import,
             vault::get_tree,
             projects::get_project,
             projects::create_project,

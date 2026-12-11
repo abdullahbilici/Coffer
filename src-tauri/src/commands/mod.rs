@@ -5,6 +5,7 @@ pub mod backup;
 pub mod capture;
 pub mod folders;
 pub mod items;
+pub mod masked;
 pub mod payments;
 pub mod pins;
 pub mod projects;
@@ -24,7 +25,7 @@ use crate::{
 const MAX_NAME_LEN: usize = 200;
 
 /// Trims a user-provided name and rejects empty or oversized values.
-fn required_name(value: &str, label: &str) -> AppResult<String> {
+pub(crate) fn required_name(value: &str, label: &str) -> AppResult<String> {
     let name = value.trim();
     if name.is_empty() {
         return Err(AppError::Invalid(format!("{label} is required")));

@@ -612,6 +612,19 @@ pub fn restore(
     vault::replace(conn, &rows)
 }
 
+/// Writes the vault as it is now to `Coffer <today> <note>.coffer` in the backup folder, e.g.
+/// before a masked import changes it. Needs a backup passphrase set up.
+pub fn snapshot(conn: &Connection, key: &VaultKey, note: &str) -> AppResult<PathBuf> {
+    let backup = settings::load(conn)?.backup;
+    let dir = backup
+        .configured
+        .then_some(backup.dir)
+        .flatten()
+        .ok_or_else(|| AppError::Invalid("Set a backup passphrase first".to_string()))?;
+    let file = seal_file(&export(conn, key)?, &load_key()?)?;
+    write_file(Path::new(&dir), &file_name(Some(note)), &file)
+}
+
 /// One file per day, in local time; later backups that day replace it. A `note` names a file
 /// of its own that day, e.g. the snapshot taken before a restore.
 fn file_name(note: Option<&str>) -> String {
