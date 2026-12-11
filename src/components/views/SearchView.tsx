@@ -10,15 +10,18 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Copy, Run, VaultActions } from "../../app/actions";
+import { useHandleChips } from "../../hooks/useHandleChips";
 import type { Session } from "../../hooks/useSession";
 import { api, type Item, type ItemSummary, type Tree } from "../../lib/api";
 import { cx } from "../../lib/cx";
+import { pastedHandle } from "../../lib/links";
 import { buildTagTree, hasTag, type TagNode } from "../../lib/tags";
 import { toggled } from "../../lib/sets";
 import { locationLabel, pathLabel } from "../../lib/tree";
 import { itemIcon } from "../itemIcon";
 import { Button } from "../ui/Button";
 import { ItemBody } from "./ItemBody";
+import { SecretChip } from "./SecretChip";
 import { TagList } from "./TagList";
 import styles from "./SearchView.module.css";
 import viewStyles from "./View.module.css";
@@ -90,10 +93,14 @@ export function SearchView({ query, tree, session, run, actions, onCopy }: Props
     tag: topmost(allTags(buildTagTree(tree.items)).filter((t) => matches(t.path))),
   };
 
-  const count = KINDS.filter((k) => kinds.has(k.kind)).reduce(
-    (sum, k) => sum + results[k.kind].length,
-    0,
-  );
+  // A handle or link pasted from an answer finds its note, with that secret ready.
+  const pasted = pastedHandle(query);
+  const pastedItem = pasted && tree.items.find((i) => i.id === pasted.itemId);
+  const pastedKey = pastedItem ? `pasted:${pastedItem.id}` : "";
+
+  const count =
+    KINDS.filter((k) => kinds.has(k.kind)).reduce((sum, k) => sum + results[k.kind].length, 0) +
+    (pastedItem ? 1 : 0);
 
   return (
     <div className={viewStyles.view}>
@@ -127,6 +134,31 @@ export function SearchView({ query, tree, session, run, actions, onCopy }: Props
           <p className={styles.empty}>No results</p>
         ) : (
           <ul className={styles.list}>
+            {pastedItem &&
+              (pasted.handle ? (
+                <HandleRow
+                  key={`${pastedKey}:${pasted.handle}`}
+                  item={pastedItem}
+                  handle={pasted.handle}
+                  location={locationLabel(tree, pastedItem)}
+                  session={session}
+                  run={run}
+                  actions={actions}
+                  onCopy={onCopy}
+                />
+              ) : (
+                <NoteRow
+                  key={pastedKey}
+                  item={pastedItem}
+                  location={locationLabel(tree, pastedItem)}
+                  open={!open.has(pastedKey)}
+                  onToggle={() => setOpen((o) => toggled(o, pastedKey))}
+                  session={session}
+                  run={run}
+                  actions={actions}
+                  onCopy={onCopy}
+                />
+              ))}
             {kinds.has("project") &&
               results.project.map((project) => (
                 <NavRow
@@ -193,6 +225,52 @@ function NavRow({ icon: Icon, title, subtitle, onOpen }: NavRowProps) {
         </span>
         <ChevronRight size={16} strokeWidth={1.75} className={styles.trail} />
       </button>
+    </li>
+  );
+}
+
+type HandleRowProps = {
+  item: ItemSummary;
+  /** Without brackets, e.g. `n68.0`, or `n12` for a whole secure note. */
+  handle: string;
+  location: string;
+  session: Session;
+  run: Run;
+  actions: VaultActions;
+  onCopy: Copy;
+};
+
+/** The note a pasted handle names, and that one secret, masked until unhidden or copied. */
+function HandleRow({ item, handle, location, session, run, actions, onCopy }: HandleRowProps) {
+  const Icon = itemIcon(item);
+  const chips = useHandleChips([handle], session, run, onCopy);
+  return (
+    <li className={cx(styles.entry, styles.entryOpen)}>
+      <div className={styles.row}>
+        <Icon size={20} strokeWidth={1.75} className={styles.icon} />
+        <span className={styles.text}>
+          <span className={styles.title}>{item.title}</span>
+          <span className={styles.subtitle}>{location}</span>
+        </span>
+      </div>
+      <div className={styles.preview}>
+        <SecretChip
+          value={chips.secrets?.[0] ?? null}
+          shown={chips.shown.has(0)}
+          onToggle={() => chips.onToggleSecret(0)}
+          onCopy={() => chips.onCopySecret(0)}
+        />
+        <div className={styles.previewFooter}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={ArrowRight}
+            onClick={() => actions.openItem(item)}
+          >
+            Go to note
+          </Button>
+        </div>
+      </div>
     </li>
   );
 }

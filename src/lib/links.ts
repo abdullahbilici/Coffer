@@ -32,3 +32,26 @@ export function linkTarget(url: string): LinkTarget | null {
   if (indexText === undefined) return null;
   return letter === "p" ? { kind: "project", id } : { kind: "todo", id };
 }
+
+/** A secret or note the owner pasted into search, e.g. from an answer that cited it. */
+export type PastedHandle = { itemId: number; handle: string | null };
+
+/**
+ * `n68.0`, `[n68.0]`, `{{s:n68.0:3f9a1c2e}}`, `coffer://secret/n68.0` or `coffer://note/68`
+ * (`n12` and `n12.3` for secure notes): the note it names, with the handle of its secret if it
+ * names one. `null` for anything else.
+ */
+export function pastedHandle(query: string): PastedHandle | null {
+  const text = query.trim();
+  const link = linkTarget(text);
+  if (link) {
+    if (link.kind !== "item") return null;
+    const handle = /^coffer:\/\/secret\/(n\d+(?:\.\d+)?)$/.exec(text)?.[1] ?? null;
+    return { itemId: link.id, handle };
+  }
+  const bare =
+    /^(?:\[(n\d+(?:\.\d+)?)\]|\{\{s:(n\d+(?:\.\d+)?):[0-9a-f]+\}\}|(n\d+(?:\.\d+)?))$/.exec(text);
+  const handle = bare && (bare[1] ?? bare[2] ?? bare[3]);
+  if (!handle) return null;
+  return { itemId: Number(/\d+/.exec(handle)?.[0]), handle };
+}

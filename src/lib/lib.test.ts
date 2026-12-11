@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Folder, ItemSummary, Tree } from "./api";
 import { pinKey, pinnedFirst, pinnedSet, reorder } from "./pins";
-import { linkTarget } from "./links";
+import { linkTarget, pastedHandle } from "./links";
 import { toggled } from "./sets";
 import { sortItems } from "./sort";
 import { buildTagTree, hasTag } from "./tags";
@@ -153,6 +153,23 @@ describe("linkTarget", () => {
       "coffer://todo/1",
     ]) {
       expect(linkTarget(url)).toBeNull();
+    }
+  });
+});
+
+describe("pastedHandle", () => {
+  it("reads handles and links as pasted from an answer", () => {
+    for (const text of ["n68.0", " [n68.0] ", "{{s:n68.0:3f9a1c2e}}", "coffer://secret/n68.0"]) {
+      expect(pastedHandle(text)).toEqual({ itemId: 68, handle: "n68.0" });
+    }
+    expect(pastedHandle("n12")).toEqual({ itemId: 12, handle: "n12" });
+    expect(pastedHandle("[n12.3]")).toEqual({ itemId: 12, handle: "n12.3" });
+    expect(pastedHandle("coffer://note/68")).toEqual({ itemId: 68, handle: null });
+  });
+
+  it("leaves ordinary searches alone", () => {
+    for (const text of ["nginx", "n68.0 password", "p3.0", "coffer://project/3", "[x1]", "n"]) {
+      expect(pastedHandle(text)).toBeNull();
     }
   });
 });
