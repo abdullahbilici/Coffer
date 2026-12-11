@@ -429,15 +429,18 @@ fn create(cx: &mut Cx, args: &Value) -> ToolResult<Done> {
                 }
                 Err(fail) => return Err(fail),
             };
+            // Folders made for the path aren't in the vault as it was: name the path as given.
+            let place = if made.is_empty() {
+                cx.v.place(project, folder)
+            } else {
+                segments(at).join("/")
+            };
             for entry in entries {
                 entry_in(
                     cx, project, folder, entry, &mut made, &mut notes, &mut taken,
                 )?;
             }
-            match made.iter().find(|t| matches!(t, Target::Project(_))) {
-                Some(_) => at.to_string(),
-                None => cx.v.place(project, folder),
-            }
+            place
         }
     };
     let count = |kind: fn(&Target) -> bool| made.iter().filter(|t| kind(t)).count();
@@ -1296,12 +1299,13 @@ fn undo(conn: &Connection, client: &str, today: &str, args: &Value, now: i64) ->
             Kind::Secret => continue,
         };
         if shown.insert(target) {
-            let state = if row.after.is_none() {
-                " (removed)"
-            } else {
-                ""
-            };
-            out.push_str(&format!("\n- {}{state}", line(&v, target)));
+            match (&row.after, &row.before) {
+                (None, Some(before)) => {
+                    let name = before["title"].as_str().or(before["name"].as_str());
+                    out.push_str(&format!("\n- {target} {} (removed)", name.unwrap_or("")));
+                }
+                _ => out.push_str(&format!("\n- {}", line(&v, target))),
+            }
         }
     }
     Ok(out)
@@ -1451,6 +1455,18 @@ mod tests {
             out.contains("created 1 project, 3 folders, 2 notes in Shop/Infra/Hosting"),
             "{out}"
         );
+        let path = write(
+            &conn,
+            "create",
+            json!({ "at": "Skyline/New", "make_path": true, "entries": [{ "note": "X" }] }),
+        )
+        .unwrap();
+        assert!(
+            path.contains("created 1 folder, 1 note in Skyline/New"),
+            "{path}"
+        );
+        let undo = write(&conn, "undo", json!({ "change": change(&path) })).unwrap();
+        assert!(undo.contains(" X (removed)"), "{undo}");
         assert!(
             out.contains("Shop/Infra/Hosting/Hetzner · coffer://note/5 · empty: Password"),
             "{out}"
