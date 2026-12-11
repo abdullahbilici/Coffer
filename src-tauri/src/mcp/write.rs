@@ -958,10 +958,26 @@ fn update(cx: &mut Cx, args: &Value) -> ToolResult<Done> {
         }
     }
     Ok(Done {
-        summary: format!("updated {before} ({})", given.join(", ")),
+        summary: update_summary(cx, target, &before, &given)?,
         show: Show::Block(target),
         notes,
     })
+}
+
+/// `renamed note:12 Skyline/Old name → Skyline/New name`, then any other fields:
+/// `updated note:12 Skyline/Servers/Nimbus (text, tags)`.
+fn update_summary(cx: &Cx, target: Target, before: &str, given: &[&str]) -> ToolResult<String> {
+    let others: Vec<&str> = given.iter().copied().filter(|f| *f != "name").collect();
+    if !given.contains(&"name") {
+        return Ok(format!("updated {before} ({})", others.join(", ")));
+    }
+    let after = label(&Vault::load(cx.conn, &cx.v.today)?, target);
+    let new = after.strip_prefix(&format!("{target} ")).unwrap_or(&after);
+    let mut summary = format!("renamed {before} → {new}");
+    if !others.is_empty() {
+        summary.push_str(&format!(" ({})", others.join(", ")));
+    }
+    Ok(summary)
 }
 
 // edit_text
@@ -1782,6 +1798,12 @@ mod tests {
             json!({ "target": "note:1", "name": "One" }),
         )
         .unwrap();
+        assert!(
+            first.starts_with(
+                "change c1 · renamed note:1 Skyline/Servers/Nimbus server → Skyline/Servers/One\n"
+            ),
+            "{first}"
+        );
         write(
             &conn,
             "update",
@@ -1793,7 +1815,7 @@ mod tests {
         assert!(
             refused
                 .message
-                .contains("by c2 (updated note:1 Skyline/Servers/One (name))"),
+                .contains("by c2 (renamed note:1 Skyline/Servers/One → Skyline/Servers/Two)"),
             "{}",
             refused.message
         );
