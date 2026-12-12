@@ -794,7 +794,9 @@ pub(crate) mod tests {
             map.starts_with("2 projects · 4 notes · 1 open todos · 1 payments"),
             "{map}"
         );
-        assert!(map.contains("project:1 Skyline · 3 notes · todos 1 open (1 overdue) · payments 1"));
+        assert!(
+            map.contains("project:1 Skyline · 3 notes · todos 1 open (1 overdue) · payments 1")
+        );
         assert!(map.contains("  folder:1 Servers/\n    folder:2 Old/\n      note:2 Legacy box"));
         assert!(map.contains("    note:1 Nimbus server · env/prod, ssh · 2 secrets, 1 empty"));
         assert!(map.contains("  note:3 Deploy key · secure"));
@@ -826,7 +828,9 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(
-            todos.contains("todo:1 Renew SSL on Nimbus · Skyline · overdue since 2026-12-01 · note:1")
+            todos.contains(
+                "todo:1 Renew SSL on Nimbus · Skyline · overdue since 2026-12-01 · note:1"
+            )
         );
         let todo = call(&conn, "get", json!({ "targets": ["todo:1"] })).unwrap();
         assert!(todo.ends_with("PIN [s5]"), "{todo}");

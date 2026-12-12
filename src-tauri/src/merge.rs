@@ -336,7 +336,11 @@ mod tests {
     }
 
     fn skyline(rows: &VaultRows) -> i64 {
-        rows.projects.iter().find(|p| p.name == "Skyline").unwrap().id
+        rows.projects
+            .iter()
+            .find(|p| p.name == "Skyline")
+            .unwrap()
+            .id
     }
 
     #[test]
