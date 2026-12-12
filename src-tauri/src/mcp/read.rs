@@ -26,7 +26,7 @@ pub fn catalog() -> Vec<Spec> {
     vec![
         Spec {
             name: "overview",
-            description: "Map of the vault: projects → folders → notes with ids, tags and secret counts, plus open todos and payments per project. No note text. Use it at the start of work to find the project that belongs to the repo you're in, or to see where something should go before you create it. To find content, use search instead. On a large vault, scope it with `in`. With empty: true it lists every empty secret (`!!`) the owner still has to fill, with where it is and its field.\nExample: overview {\"in\": \"Skyline\"}",
+            description: "Map of the vault: projects → folders → notes with ids, tags and secret counts, plus open todos and payments per project. No note text. Use it at the start of work to find the project that belongs to the repo you're in, or to see where something should go before you create it. To find content, use search instead. On a large vault, scope it with `in`. With empty: true it lists every empty secret the owner still has to fill, with where it is, its field, its handle and its link.\nExample: overview {\"in\": \"Skyline\"}",
             parameters: json!({
                 "type": "object",
                 "properties": {

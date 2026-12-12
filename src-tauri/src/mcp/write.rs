@@ -1,7 +1,8 @@
 //! Write tools of `coffer --mcp`: create, add_todo, add_payment, update, edit_text, move, delete
 //! and undo. Each runs in one transaction with its change-log entry, so the owner can see and
 //! undo it in Coffer; deletes go to the Trash (a change whose rows end empty). Nothing here holds
-//! the key: secrets move as sealed bytes and new ones start empty (`` `!!` ``).
+//! the key: secrets move as sealed bytes and new ones start empty (`` `!!` ``, a record with a
+//! handle and no value).
 
 use std::collections::HashSet;
 
@@ -40,7 +41,7 @@ pub fn catalog() -> Vec<Spec> {
     vec![
         Spec {
             name: "create",
-            description: "Create notes, folders and projects: one note, or a whole tree in one call. `at` is where the entries go (a project or folder); without it, entries must be projects. With make_path: true, whatever is missing on the `at` path is created, project included. Text is markdown; write fields as lines like Host: `10.0.0.5`. Put an existing secret in by its handle ([s41]): it moves here from where it was (to merge or split notes), and the result shows the lines it changed there. Put an empty secret `!!` where a new secret belongs (Password: `!!`): the owner fills it in Coffer. Names are unique within a folder, so search first and update what exists instead of adding a duplicate.\nExample: create {\"at\": \"Skyline/Servers\", \"make_path\": true, \"entries\": [{\"note\": \"Nimbus server\", \"text\": \"Host: `203.0.113.5`\\nUser: `root`\\nPassword: `!!`\", \"tags\": [\"env/prod\"]}, {\"folder\": \"Old\", \"entries\": [{\"note\": \"Legacy box\"}]}]}",
+            description: "Create notes, folders and projects: one note, or a whole tree in one call. `at` is where the entries go (a project or folder); without it, entries must be projects. With make_path: true, whatever is missing on the `at` path is created, project included. Text is markdown; write fields as lines like Host: `10.0.0.5`. Put an existing secret in by its handle ([s41]): it moves here from where it was (to merge or split notes), and the result shows the lines it changed there. Put `!!` where a new secret belongs (Password: `!!`): it becomes an empty secret with its own handle ([s42: empty]), listed in the result, for the owner to fill in Coffer. Names are unique within a folder, so search first and update what exists instead of adding a duplicate.\nExample: create {\"at\": \"Skyline/Servers\", \"make_path\": true, \"entries\": [{\"note\": \"Nimbus server\", \"text\": \"Host: `203.0.113.5`\\nUser: `root`\\nPassword: `!!`\", \"tags\": [\"env/prod\"]}, {\"folder\": \"Old\", \"entries\": [{\"note\": \"Legacy box\"}]}]}",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -88,7 +89,7 @@ pub fn catalog() -> Vec<Spec> {
         },
         Spec {
             name: "update",
-            description: "Change an existing thing. Only the fields you pass change:\n- name: rename a project, folder, note (its title), todo or payment.\n- text: replace the WHOLE text of a note, a project's overview or a todo's description. For a few lines, edit_text is safer and cheaper.\n- tags (replaces all), add_tags, remove_tags: notes.\n- done, due (YYYY-MM-DD or null), note (linked note or null): todos.\n- amount with amount_from (a new price from that date, default today), currency, cycle, start, cancel (YYYY-MM-DD or null): payments.\nSecrets are handles like [s41]: keep, reorder or drop them (a dropped secret is deleted, undoably), or write a handle from another note, overview or todo to move that secret here; the same handle twice keeps a copy. `!!` adds an empty secret. You can't write a value. A secure note's text is one secret: it takes name and tags, and moves or deletes whole. Returns the result as get shows it, plus the lines each moved secret changed where it was (a line left holding only its label goes).\nExample: update {\"target\": \"todo:4\", \"done\": true}",
+            description: "Change an existing thing. Only the fields you pass change:\n- name: rename a project, folder, note (its title), todo or payment.\n- text: replace the WHOLE text of a note, a project's overview or a todo's description. For a few lines, edit_text is safer and cheaper.\n- tags (replaces all), add_tags, remove_tags: notes.\n- done, due (YYYY-MM-DD or null), note (linked note or null): todos.\n- amount with amount_from (a new price from that date, default today), currency, cycle, start, cancel (YYYY-MM-DD or null): payments.\nSecrets are handles like [s41]: keep, reorder or drop them (a dropped secret is deleted, undoably), or write a handle from another note, overview or todo to move that secret here; the same handle twice keeps a copy. `!!` adds an empty secret with a new handle; [s42: empty] keeps an existing one. You can't write a value. A secure note's text is one secret: it takes name and tags, and moves or deletes whole. Returns the result as get shows it, plus the lines each moved secret changed where it was (a line left holding only its label goes).\nExample: update {\"target\": \"todo:4\", \"done\": true}",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1068,7 +1069,17 @@ text to make it unique, or set all: true. Nothing was changed.",
         });
     }
     let notes = write_text(cx, owner, &text)?;
-    let changed = changed_lines(&current, &text);
+    // As stored: a new `!!` shows with the handle it got.
+    let after = Vault::load(cx.conn, &cx.v.today)?;
+    let stored = match owner {
+        Owner::Item(id) => after
+            .note(id)
+            .and_then(|n| n.text.as_ref())
+            .map(|t| t.shown()),
+        Owner::Project(id) => after.project(id).map(|p| p.overview.shown()),
+        Owner::Todo(id) => after.todo(id).map(|t| t.description.shown()),
+    };
+    let changed = changed_lines(&current, stored.as_deref().unwrap_or(&text));
     Ok(Done {
         summary: format!("edited {}", label(cx.v, target)),
         show: Show::Text(changed),
@@ -1931,6 +1942,86 @@ mod tests {
             "update",
             json!({ "target": "note:3", "tags": ["keys"], "name": "Deploy keys" }),
         );
+    }
+
+    #[test]
+    fn an_empty_secret_gets_a_handle_and_keeps_it_when_filled() {
+        use crate::{
+            commands::sealing::{previous_spans, reseal_inline_with},
+            db::{items, secrets::Owner},
+        };
+        let conn = sample();
+        let out = round_trip(
+            &conn,
+            "create",
+            json!({ "at": "Skyline", "entries": [{ "note": "Mail", "text": "User: `ops`\nPassword: `!!`" }] }),
+        );
+        let handle = out
+            .split("empty: Password [")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .unwrap_or_else(|| panic!("{out}"))
+            .to_string();
+        assert!(get(&conn, "Skyline/Mail").ends_with(&format!("Password: [{handle}: empty]")));
+        let listed =
+            crate::mcp::read::tests::call(&conn, "overview", json!({ "empty": true })).unwrap();
+        assert!(
+            listed.contains(&format!(
+                "Skyline/Mail · Password · [{handle}] coffer://secret/{handle}"
+            )),
+            "{listed}"
+        );
+
+        // Kept through an edit, and a new `!!` gets its own.
+        let edited = write(
+            &conn,
+            "edit_text",
+            json!({ "target": "Skyline/Mail", "edits": [{ "old": "", "new": "PIN: `!!`" }] }),
+        )
+        .unwrap();
+        assert!(
+            edited.contains(&format!("Password: [{handle}: empty]")),
+            "{edited}"
+        );
+        assert!(edited.contains("PIN: [s"), "{edited}");
+
+        // The owner fills it in Coffer: same handle, now a secret.
+        let id = match resolve(&Vault::load(&conn, TODAY).unwrap(), "Skyline/Mail").unwrap() {
+            Target::Note(id) => id,
+            other => panic!("{other}"),
+        };
+        let key = zeroize::Zeroizing::new(vec![3; 32]);
+        let previous = previous_spans(&conn, Owner::Item(id)).unwrap();
+        let (template, secrets) = reseal_inline_with(
+            &key,
+            "User: `ops`\nPassword: `!s3cret-key!`\nPIN: `!!`",
+            previous.as_ref(),
+        )
+        .unwrap()
+        .unwrap();
+        let note = items::get(&conn, id).unwrap().summary;
+        items::update(
+            &conn,
+            id,
+            &ItemRecord {
+                project_id: note.project_id,
+                folder_id: note.folder_id,
+                title: &note.title,
+                body: &Body::Inline { template, secrets },
+                tags: &[],
+            },
+            99,
+        )
+        .unwrap();
+        let filled = get(&conn, "Skyline/Mail");
+        assert!(
+            filled.contains(&format!("Password: [{handle}]\n")),
+            "{filled}"
+        );
+
+        // Undoing the edit now would overwrite the fill: refused unless forced.
+        let refused = write(&conn, "undo", json!({ "change": change(&edited) })).unwrap_err();
+        assert_eq!(refused.kind, "conflict");
     }
 
     #[test]

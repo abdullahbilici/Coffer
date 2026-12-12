@@ -1,7 +1,8 @@
 //! Writing a text (note body, overview, todo description) as Claude sends it: secrets are
 //! handles. A handle of this text keeps its secret, one from another text moves that secret
-//! here (it leaves the other text), the same handle twice keeps a copy, and `` `!!` `` is an
-//! empty secret. A value is never taken: the server has no key to seal one.
+//! here (it leaves the other text), the same handle twice keeps a copy, `[s42: empty]` keeps an
+//! empty one, and `` `!!` `` is a new empty secret with its own handle. A value is never taken:
+//! the server has no key to seal one.
 
 use std::collections::HashSet;
 
@@ -23,7 +24,8 @@ use crate::{
 const MAX_TEXT_LEN: usize = 100_000;
 
 const NO_VALUES: &str = "Secret values can't be written here: Coffer's server never holds the \
-key. Put `!!` where a new secret goes (Password: `!!`) for the owner to fill in Coffer, or a \
+key. Put `!!` where a new secret goes (Password: `!!`): it becomes an empty secret with its \
+own handle for the owner to fill in Coffer. Or write a \
 handle like [s41] to move an existing secret here.";
 
 /// A text ready to store, and the secrets it takes from other texts.
