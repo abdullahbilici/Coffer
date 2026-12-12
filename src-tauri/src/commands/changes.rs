@@ -196,7 +196,9 @@ pub fn reveal_change_secret(
     let handle = handle.trim_matches(['[', ']']);
     let value = if let Some(id) = handle.strip_prefix('s').and_then(|n| n.parse::<i64>().ok()) {
         let sealed = match crate::db::secrets::owner_of(&conn, id)? {
-            Some(_) => crate::db::secrets::get(&conn, id)?.1,
+            Some(_) => crate::db::secrets::get(&conn, id)?
+                .1
+                .ok_or(AppError::NotFound)?,
             None => changes::logged_secret(&conn, id)?.ok_or(AppError::NotFound)?,
         };
         sealing::open_with(&key, &sealed)?

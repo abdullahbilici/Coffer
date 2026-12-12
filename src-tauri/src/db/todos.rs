@@ -40,25 +40,36 @@ pub struct TodoRecord<'a> {
 fn columns() -> String {
     format!(
         "id, project_id, item_id, title, description, due_date, done, created_at, updated_at,
+         ciphertext IS NOT NULL AS sealed_list,
          (ciphertext IS NOT NULL OR {}) AS has_secrets",
         stored::exists_sql("todo", "todos.id")
     )
 }
 
-fn to_todo(row: &rusqlite::Row) -> rusqlite::Result<Todo> {
-    let description: String = row.get("description")?;
-    Ok(Todo {
-        id: row.get("id")?,
-        project_id: row.get("project_id")?,
-        item_id: row.get("item_id")?,
-        title: row.get("title")?,
-        description: stored::positional_text(&description),
-        has_secrets: row.get("has_secrets")?,
-        due_date: row.get("due_date")?,
-        done: row.get("done")?,
-        created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
-    })
+/// A todo row with its description as stored, and whether that is a sealed list.
+fn to_todo(row: &rusqlite::Row) -> rusqlite::Result<(Todo, bool)> {
+    Ok((
+        Todo {
+            id: row.get("id")?,
+            project_id: row.get("project_id")?,
+            item_id: row.get("item_id")?,
+            title: row.get("title")?,
+            description: row.get("description")?,
+            has_secrets: row.get("has_secrets")?,
+            due_date: row.get("due_date")?,
+            done: row.get("done")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+        },
+        row.get("sealed_list")?,
+    ))
+}
+
+/// The todo with its description as the app reads it (empty secrets as `` `!!` ``).
+fn readable(conn: &Connection, (mut todo, legacy): (Todo, bool)) -> AppResult<Todo> {
+    todo.description =
+        stored::positional_text(conn, std::mem::take(&mut todo.description), legacy)?;
+    Ok(todo)
 }
 
 /// Todos by due date (undated last), then by creation.
@@ -67,16 +78,17 @@ pub fn list(conn: &Connection) -> AppResult<Vec<Todo>> {
         "SELECT {} FROM todos ORDER BY due_date IS NULL, due_date, created_at",
         columns()
     ))?;
-    let rows = stmt.query_map([], to_todo)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let rows: Vec<(Todo, bool)> = stmt.query_map([], to_todo)?.collect::<Result<_, _>>()?;
+    rows.into_iter().map(|row| readable(conn, row)).collect()
 }
 
 pub fn get(conn: &Connection, id: i64) -> AppResult<Todo> {
-    Ok(conn.query_row(
+    let row = conn.query_row(
         &format!("SELECT {} FROM todos WHERE id = ?1", columns()),
         [id],
         to_todo,
-    )?)
+    )?;
+    readable(conn, row)
 }
 
 pub fn insert(conn: &Connection, record: &TodoRecord, now: i64) -> AppResult<i64> {

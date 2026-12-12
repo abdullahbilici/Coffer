@@ -44,7 +44,8 @@ enum Handle {
 /// The handle at the start of `text` (after its `[`): the handle and its length with brackets.
 fn handle_at(text: &str) -> Option<(Handle, usize)> {
     let end = text.find(']')?;
-    let inner = &text[..end];
+    // `[s42: empty]` names an empty secret: the same handle.
+    let inner = text[..end].strip_suffix(": empty").unwrap_or(&text[..end]);
     let mut chars = inner.chars();
     let letter = chars.next()?;
     let rest = chars.as_str();
@@ -300,7 +301,7 @@ pub fn store(
             .filter(|(o, _)| *o == from)
             .map(|(_, id)| *id)
             .collect();
-        let (template, spans) = stored::load(conn, from)?;
+        let (template, spans) = stored::load_full(conn, from)?;
         let Some(Spans::Records(records)) = spans else {
             continue;
         };
@@ -324,7 +325,10 @@ pub fn store(
             .filter(|r| !r.id.is_some_and(|id| ids.contains(&id)))
             .cloned()
             .collect();
-        let handle = |r: &Record| format!("[s{}]", r.id.unwrap_or_default());
+        let handle = |r: &Record| match r.sealed {
+            Some(_) => format!("[s{}]", r.id.unwrap_or_default()),
+            None => format!("[s{}: empty]", r.id.unwrap_or_default()),
+        };
         let before = secrets::replace_markers(&template, |k| {
             records.get(k).map(handle).unwrap_or_default()
         });

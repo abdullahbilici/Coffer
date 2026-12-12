@@ -782,11 +782,15 @@ mod tests {
             ],
         );
         assert!(
-            text(&on[1]).starts_with("change c1 · created 1 note in Acme Corp\n- note:3 Acme Corp/Stripe · coffer://note/3 · empty: Password"),
+            text(&on[1]).starts_with("change c1 · created 1 note in Acme Corp\n- note:3 Acme Corp/Stripe · coffer://note/3 · empty: Password [s5]"),
             "{}",
             text(&on[1])
         );
-        assert!(text(&on[2]).contains("Password: `!!`"));
+        assert!(
+            text(&on[2]).contains("Password: [s5: empty]"),
+            "{}",
+            text(&on[2])
+        );
         assert!(
             text(&on[3]).ends_with("created 1 note in Acme Corp · claude-code 2.1"),
             "{}",

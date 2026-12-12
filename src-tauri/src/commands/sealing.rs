@@ -21,9 +21,9 @@ pub fn seal(state: &AppState, plaintext: &str) -> AppResult<SecureBody> {
     seal_with(&state.session().active_key()?, plaintext)
 }
 
-/// Splits the `` `!...!` `` spans out of `body` and seals each with the session key. Values
-/// `previous` already holds keep their records (and so their handles). Returns `None` when the
-/// body has no secrets.
+/// Splits the `` `!...!` `` spans and empty secrets (`` `!!` ``) out of `body` and seals each
+/// value with the session key, keeping `previous`'s records (and so their handles) where it can
+/// (see `reseal_inline_with`). Returns `None` when the body has neither.
 pub fn reseal_inline(
     state: &AppState,
     body: &str,
@@ -32,10 +32,10 @@ pub fn reseal_inline(
     reseal_inline_with(&state.session().active_key()?, body, previous)
 }
 
-/// The secrets `owner`'s text holds now, to keep their records through an edit. `None` for a
-/// text without secrets, a secure note or one that doesn't exist yet.
+/// Every secret `owner`'s text holds now, empty ones too, to keep their records through an
+/// edit. `None` for a text without secrets, a secure note or one that doesn't exist yet.
 pub fn previous_spans(conn: &Connection, owner: Owner) -> AppResult<Option<Spans>> {
-    match stored::load(conn, owner) {
+    match stored::load_full(conn, owner) {
         Ok((_, spans)) => Ok(spans),
         Err(AppError::NotFound) => Ok(None),
         Err(e) => Err(e),
@@ -57,38 +57,58 @@ pub fn seal_inline_with(key: &VaultKey, body: &str) -> AppResult<Option<(String,
     reseal_inline_with(key, body, None)
 }
 
-/// Like `reseal_inline`, with an explicit key. A value equal to one of `previous`'s keeps that
-/// record, so editing a text around its secrets never changes their handles.
+/// Like `reseal_inline`, with an explicit key. Returns a template where every secret, filled
+/// or empty, is a marker into the records. `previous`'s records are kept in two passes: a value
+/// it already holds keeps that record; then the rest take the remaining records in reading
+/// order, so filling an empty secret, emptying a filled one or changing a value keeps its
+/// handle.
 pub fn reseal_inline_with(
     key: &VaultKey,
     body: &str,
     previous: Option<&Spans>,
 ) -> AppResult<Option<(String, Spans)>> {
-    let (template, values) = secrets::extract(body);
-    let values = Zeroizing::new(values);
-    if values.is_empty() {
+    let (template, slots) = secrets::extract_slots(body);
+    let slots = Zeroizing::new(slots);
+    if slots.is_empty() {
         return Ok(None);
     }
-    let mut old: Vec<(Record, Zeroizing<String>)> = match previous {
+    // (id, decrypted value or `None` while empty), in reading order.
+    let old: Vec<(i64, Option<Zeroizing<String>>)> = match previous {
         Some(Spans::Records(records)) => records
             .iter()
-            .map(|r| Ok((r.clone(), open_with(key, &r.sealed)?)))
+            .filter_map(|r| r.id.map(|id| (id, &r.sealed)))
+            .map(|(id, sealed)| Ok((id, sealed.as_ref().map(|s| open_with(key, s)).transpose()?)))
             .collect::<AppResult<_>>()?,
         _ => Vec::new(),
     };
-    let records = values
+    let mut taken = vec![false; old.len()];
+    let mut ids: Vec<Option<i64>> = slots
         .iter()
-        .map(|value| {
-            match old
-                .iter()
-                .position(|(_, old)| old.as_str() == value.as_str())
-            {
-                Some(found) => Ok(old.remove(found).0),
-                None => Ok(Record {
-                    id: None,
-                    sealed: seal_with(key, value)?,
-                }),
-            }
+        .map(|slot| {
+            let value = slot.as_deref()?;
+            let found = old.iter().enumerate().position(|(k, (_, v))| {
+                !taken[k] && v.as_ref().is_some_and(|v| v.as_str() == value)
+            })?;
+            taken[found] = true;
+            Some(old[found].0)
+        })
+        .collect();
+    let mut rest = old
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| !taken[*k])
+        .map(|(_, (id, _))| *id);
+    for id in ids.iter_mut().filter(|id| id.is_none()) {
+        *id = rest.next();
+    }
+    let records = slots
+        .iter()
+        .zip(ids)
+        .map(|(slot, id)| {
+            Ok(Record {
+                id,
+                sealed: slot.as_deref().map(|v| seal_with(key, v)).transpose()?,
+            })
         })
         .collect::<AppResult<_>>()?;
     Ok(Some((template, Spans::Records(records))))
@@ -128,10 +148,14 @@ pub fn open_spans(key: &VaultKey, spans: &Spans) -> AppResult<Zeroizing<Vec<Stri
                 |_| AppError::Crypto("Corrupted secrets".to_string()),
             )?))
         }
+        // An empty secret's "value" is empty, which `restore` writes back as `!!`.
         Spans::Records(records) => Ok(Zeroizing::new(
             records
                 .iter()
-                .map(|r| Ok(open_with(key, &r.sealed)?.to_string()))
+                .map(|r| match &r.sealed {
+                    Some(sealed) => Ok(open_with(key, sealed)?.to_string()),
+                    None => Ok(String::new()),
+                })
                 .collect::<AppResult<_>>()?,
         )),
     }
@@ -166,7 +190,7 @@ pub fn upgrade(conn: &Connection, key: &VaultKey, now: i64) -> AppResult<usize> 
                     .ok_or_else(|| AppError::Crypto("Corrupted secrets".to_string()))?;
                 Ok(Record {
                     id: None,
-                    sealed: seal_with(key, value)?,
+                    sealed: Some(seal_with(key, value)?),
                 })
             })
             .collect::<AppResult<_>>()?;
@@ -215,6 +239,61 @@ mod tests {
         open_encrypted(key, &items::encrypted(conn, id).unwrap())
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn an_empty_secret_keeps_its_handle_when_filled_and_cleared() {
+        let key = key();
+        let conn = open_in_memory();
+        let project = projects::insert(&conn, "Acme", "", 0).unwrap();
+        let save = |id: Option<i64>, body: &str| {
+            let previous = id.and_then(|id| previous_spans(&conn, Owner::Item(id)).unwrap());
+            let (template, secrets) = reseal_inline_with(&key, body, previous.as_ref())
+                .unwrap()
+                .unwrap();
+            let body = Body::Inline { template, secrets };
+            let record = ItemRecord {
+                project_id: project,
+                folder_id: None,
+                title: "N",
+                body: &body,
+                tags: &[],
+            };
+            match id {
+                Some(id) => {
+                    items::update(&conn, id, &record, 1).unwrap();
+                    id
+                }
+                None => items::insert(&conn, &record, 0).unwrap(),
+            }
+        };
+        let empties = |id| stored::empty_ids(&conn, Owner::Item(id)).unwrap();
+        let id = save(None, "user `!apo!`\npass `!!`\npin `!!`");
+        let [pass, pin] = empties(id)[..] else {
+            panic!()
+        };
+        // The app reads them as `!!`, and doesn't count them as secrets to reveal.
+        assert_eq!(
+            items::get(&conn, id).unwrap().body.unwrap(),
+            "user `!0!`\npass `!!`\npin `!!`"
+        );
+
+        // Filling the second keeps its record; the first stays empty.
+        save(Some(id), "user `!apo!`\npass `!!`\npin `!4242!`");
+        assert_eq!(empties(id), [pass]);
+        let full = stored::load_full(&conn, Owner::Item(id))
+            .unwrap()
+            .1
+            .unwrap();
+        assert_eq!(full.ids()[2], Some(pin));
+        assert_eq!(
+            reveal(&conn, &key, id),
+            "user `!apo!`\npass `!!`\npin `!4242!`"
+        );
+
+        // Cleared back, it is the same empty record again.
+        save(Some(id), "user `!apo!`\npass `!!`\npin `!!`");
+        assert_eq!(empties(id), [pass, pin]);
     }
 
     #[test]

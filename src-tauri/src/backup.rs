@@ -29,7 +29,7 @@ use crate::{
     crypto::{self, VaultKey},
     db::{
         items::Body,
-        secrets::Spans,
+        secrets::{self, Owner, Spans},
         settings,
         vault::{self, FolderRow, ItemRow, PaymentRow, ProjectRow, TodoRow, VaultRows},
     },
@@ -50,7 +50,7 @@ const NONCE_LEN: usize = 12;
 const HEADER_LEN: usize = MAGIC.len() + 1 + 12 + SALT_LEN + NONCE_LEN;
 /// Bumped when the snapshot JSON changes shape; older readers refuse newer snapshots.
 /// 2 added todos and payments (missing in format 1 files, read as none).
-const SNAPSHOT_FORMAT: u32 = 3;
+const SNAPSHOT_FORMAT: u32 = 4;
 
 /// 64 MiB, 3 passes: about a third of a second on Apple silicon.
 const KDF: KdfParams = KdfParams {
@@ -293,6 +293,9 @@ struct ProjectData {
     /// their handles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     secret_ids: Vec<i64>,
+    /// The record id of each empty secret (`` `!!` ``) in the text, in order (format 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    empty_ids: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -324,6 +327,9 @@ struct ItemData {
     /// their handles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     secret_ids: Vec<i64>,
+    /// The record id of each empty secret (`` `!!` ``) in the text, in order (format 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    empty_ids: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -343,6 +349,9 @@ struct TodoData {
     /// their handles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     secret_ids: Vec<i64>,
+    /// The record id of each empty secret (`` `!!` ``) in the text, in order (format 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    empty_ids: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -388,6 +397,7 @@ pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<V
                 name: p.name,
                 readme,
                 secret_ids: ids(p.readme_secrets.as_ref()),
+                empty_ids: secrets::empty_ids(conn, Owner::Project(p.id))?,
                 pin_order: p.pin_order,
                 created_at: p.created_at,
                 updated_at: p.updated_at,
@@ -427,6 +437,7 @@ pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<V
                 secure,
                 body,
                 secret_ids,
+                empty_ids: secrets::empty_ids(conn, Owner::Item(i.id))?,
                 tags: i.tags,
                 pin_order: i.pin_order,
                 created_at: i.created_at,
@@ -450,6 +461,7 @@ pub(crate) fn export(conn: &Connection, key: &VaultKey) -> AppResult<Zeroizing<V
                 title: t.title,
                 description,
                 secret_ids,
+                empty_ids: secrets::empty_ids(conn, Owner::Todo(t.id))?,
                 due_date: t.due_date,
                 done: t.done,
                 created_at: t.created_at,
@@ -505,7 +517,9 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
         .into_iter()
         .map(|p| {
             let (readme, readme_secrets) = match seal_inline_with(key, &p.readme)? {
-                Some((template, sealed)) => (template, Some(sealed.with_ids(&p.secret_ids))),
+                Some((template, sealed)) => {
+                    (template, Some(sealed.with_ids(&p.secret_ids, &p.empty_ids)))
+                }
                 None => (p.readme.to_string(), None),
             };
             Ok(ProjectRow {
@@ -541,7 +555,7 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
                 match seal_inline_with(key, &i.body)? {
                     Some((template, secrets)) => Body::Inline {
                         template,
-                        secrets: secrets.with_ids(&i.secret_ids),
+                        secrets: secrets.with_ids(&i.secret_ids, &i.empty_ids),
                     },
                     None => Body::Plain(i.body.to_string()),
                 }
@@ -564,7 +578,9 @@ fn import(json: &[u8], key: &VaultKey) -> AppResult<VaultRows> {
         .into_iter()
         .map(|t| {
             let (description, secrets) = match seal_inline_with(key, &t.description)? {
-                Some((template, sealed)) => (template, Some(sealed.with_ids(&t.secret_ids))),
+                Some((template, sealed)) => {
+                    (template, Some(sealed.with_ids(&t.secret_ids, &t.empty_ids)))
+                }
                 None => (t.description.to_string(), None),
             };
             Ok(TodoRow {
@@ -829,7 +845,9 @@ mod tests {
         )
         .unwrap();
         let secure = Body::Secure(seal_with(key, "whole secret").unwrap());
-        let (template, secrets) = seal_inline_with(key, "token `!abc!`").unwrap().unwrap();
+        let (template, secrets) = seal_inline_with(key, "token `!abc!` pin `!!`")
+            .unwrap()
+            .unwrap();
         let inline = Body::Inline { template, secrets };
         let plain = Body::Plain("just text".to_string());
         for (title, body, folder) in [
@@ -939,7 +957,13 @@ mod tests {
         assert_eq!(names, vec!["Acme"]);
         // Secrets are sealed again, never stored as plain text.
         let plain = items::get(&target, 2).unwrap().body.unwrap();
-        assert_eq!(plain, "token `!0!`");
+        assert_eq!(plain, "token `!0!` pin `!!`");
+        // The empty secret kept its record (and handle) through the backup.
+        let empty = crate::db::secrets::empty_ids(&target, crate::db::secrets::Owner::Item(2));
+        assert_eq!(
+            empty.unwrap(),
+            crate::db::secrets::empty_ids(&source, crate::db::secrets::Owner::Item(2)).unwrap()
+        );
         let todos = todos::list(&target).unwrap();
         assert_eq!(todos.len(), 2);
         assert_eq!(todos[0].description, "pin `!0!`");

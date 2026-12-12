@@ -638,10 +638,10 @@ mod tests {
             template: "pass `!0!`".into(),
             secrets: Spans::Records(vec![Record {
                 id: None,
-                sealed: SecureBody {
+                sealed: Some(SecureBody {
                     nonce: vec![1; 12],
                     ciphertext: vec![2; 20],
-                },
+                }),
             }]),
         };
         let tags = ["env/prod".to_string()];

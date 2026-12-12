@@ -52,6 +52,52 @@ pub fn extract(body: &str) -> (String, Vec<String>) {
     (template, secrets)
 }
 
+/// Like [`extract`], with empty secrets (`` `!!` ``) as slots too: every secret, filled or
+/// empty, becomes a marker, and its value is `None` when empty.
+pub fn extract_slots(body: &str) -> (String, Vec<Option<String>>) {
+    let mut template = String::with_capacity(body.len());
+    let mut slots = Vec::new();
+    let mut last = 0;
+    let mut from = 0;
+    while let Some((start, end)) = next_span(body, from) {
+        let content = &body[start..end];
+        let slot = match as_secret(content) {
+            Some(secret) => Some(Some(secret.to_string())),
+            None if content == "!!" => Some(None),
+            None => None,
+        };
+        if let Some(slot) = slot {
+            template.push_str(&body[last..start]);
+            template.push_str(&format!("{BANG}{}{BANG}", slots.len()));
+            slots.push(slot);
+            last = end;
+        }
+        from = end + 1;
+    }
+    template.push_str(&body[last..]);
+    (template, slots)
+}
+
+/// `text` with each empty secret (`` `!!` ``, ticks included) replaced by `with(n)`, counting
+/// them from 0 in reading order.
+pub fn replace_empty_spans(text: &str, mut with: impl FnMut(usize) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut from = 0;
+    let mut n = 0;
+    while let Some((start, end)) = next_span(text, from) {
+        if &text[start..end] == "!!" {
+            out.push_str(&text[last..start - 1]);
+            out.push_str(&with(n));
+            n += 1;
+            last = end + 1;
+        }
+        from = end + 1;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 /// Inverse of [`extract`]: replaces each `` `!n!` `` marker with its secret.
 pub fn restore(template: &str, secrets: &[String]) -> String {
     let mut body = String::with_capacity(template.len());
@@ -189,6 +235,17 @@ mod tests {
         assert_eq!(template, "user: `apo`\npass: `!0!`\ntoken: `!1!`!");
         assert_eq!(secrets, vec!["hunter 2", "abc"]);
         assert_eq!(restore(&template, &secrets), body);
+    }
+
+    #[test]
+    fn slots_include_empty_secrets() {
+        let (template, slots) = extract_slots("a `!x!` b `!!` c `!` `!!`");
+        assert_eq!(template, "a `!0!` b `!1!` c `!` `!2!`");
+        assert_eq!(slots, [Some("x".to_string()), None, None]);
+        assert_eq!(
+            replace_empty_spans("p `!!` q `!!` `!x!`", |n| format!("<{n}>")),
+            "p <0> q <1> `!x!`"
+        );
     }
 
     #[test]

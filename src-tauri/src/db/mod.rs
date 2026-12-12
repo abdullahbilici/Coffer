@@ -235,6 +235,9 @@ const MIGRATIONS: &[Migration] = &[
     DELETE FROM settings WHERE key = 'assistant_key_set' AND value <> '1';
 "#,
     ),
+    // An empty secret (`` `!!` ``) is a record too, with no value yet, so it has a handle from
+    // the start and keeps it once filled. No key is needed: nothing is sealed.
+    Migration::Code(empty_secret_records),
 ];
 
 fn add_change_log(conn: &Connection) -> AppResult<()> {
@@ -310,6 +313,80 @@ fn add_change_log(conn: &Connection) -> AppResult<()> {
          DROP TRIGGER inbox_item_gone;
          DROP TABLE inbox;",
     )?;
+    Ok(())
+}
+
+fn empty_secret_records(conn: &Connection) -> AppResult<()> {
+    // SQLite can't relax NOT NULL in place: rebuild the table, keeping ids and the sequence.
+    conn.execute_batch(
+        r#"
+    CREATE TABLE secrets_new (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_kind TEXT    NOT NULL CHECK (owner_kind IN ('item', 'project', 'todo')),
+        owner_id   INTEGER NOT NULL,
+        nonce      BLOB,
+        ciphertext BLOB,
+        created_at INTEGER NOT NULL,
+        CHECK ((nonce IS NULL) = (ciphertext IS NULL))
+    );
+    INSERT INTO secrets_new (id, owner_kind, owner_id, nonce, ciphertext, created_at)
+        SELECT id, owner_kind, owner_id, nonce, ciphertext, created_at FROM secrets;
+    DROP TRIGGER secrets_item_gone;
+    DROP TRIGGER secrets_project_gone;
+    DROP TRIGGER secrets_todo_gone;
+    DROP TABLE secrets;
+    ALTER TABLE secrets_new RENAME TO secrets;
+    CREATE INDEX secrets_owner ON secrets (owner_kind, owner_id);
+    CREATE TRIGGER secrets_item_gone AFTER DELETE ON items BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'item' AND owner_id = old.id;
+    END;
+    CREATE TRIGGER secrets_project_gone AFTER DELETE ON projects BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'project' AND owner_id = old.id;
+    END;
+    CREATE TRIGGER secrets_todo_gone AFTER DELETE ON todos BEGIN
+        DELETE FROM secrets WHERE owner_kind = 'todo' AND owner_id = old.id;
+    END;
+"#,
+    )?;
+    // Every `!!` in a text already stored as records becomes an empty record. A text still
+    // holding a sealed list keeps its `!!` until the unlock upgrade converts it.
+    let tables = [
+        ("items", "body", "item", "secure = 0 AND ciphertext IS NULL"),
+        ("projects", "readme", "project", "readme_ciphertext IS NULL"),
+        ("todos", "description", "todo", "ciphertext IS NULL"),
+    ];
+    let now = crate::time::now_millis();
+    for (table, column, kind, filter) in tables {
+        let rows: Vec<(i64, String)> = conn
+            .prepare(&format!(
+                "SELECT id, {column} FROM {table} WHERE {filter} AND {column} LIKE '%`!!`%'"
+            ))?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, text) in rows {
+            let mut failed = None;
+            let text = markup::replace_empty_spans(&text, |_| {
+                let inserted = conn.execute(
+                    "INSERT INTO secrets (owner_kind, owner_id, created_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![kind, id, now],
+                );
+                match inserted {
+                    Ok(_) => format!("`!{}!`", conn.last_insert_rowid()),
+                    Err(e) => {
+                        failed = Some(e);
+                        String::new()
+                    }
+                }
+            });
+            if let Some(e) = failed {
+                return Err(e.into());
+            }
+            conn.execute(
+                &format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1"),
+                rusqlite::params![id, text],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -621,6 +698,56 @@ mod tests {
             })
             .unwrap();
         assert_eq!(orphans, 0);
+    }
+
+    #[test]
+    fn migration_12_gives_empty_secrets_records() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate_to(&conn, 11).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, readme, created_at, updated_at)
+             VALUES (1, 'Acme', 'root `!!`', 0, 0);
+             INSERT INTO items (id, project_id, title, secure, body, created_at, updated_at)
+             VALUES (1, 1, 'Panel', 0, 'pass `!5!` pin `!!` and `!!`', 0, 0),
+                    (2, 1, 'Old', 0, 'list `!0!` empty `!!`', 0, 0);
+             UPDATE items SET nonce = x'01', ciphertext = x'02' WHERE id = 2;
+             INSERT INTO secrets (id, owner_kind, owner_id, nonce, ciphertext, created_at)
+             VALUES (5, 'item', 1, x'01', x'02', 0);",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let body: String = conn
+            .query_row("SELECT body FROM items WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(body, "pass `!5!` pin `!6!` and `!7!`");
+        assert_eq!(
+            secrets::empty_ids(&conn, secrets::Owner::Item(1)).unwrap(),
+            [6, 7]
+        );
+        assert_eq!(
+            secrets::empty_ids(&conn, secrets::Owner::Project(1)).unwrap(),
+            [8]
+        );
+        // The app still reads them as `!!`; a sealed list keeps its own until the upgrade.
+        assert_eq!(
+            items::get(&conn, 1).unwrap().body.unwrap(),
+            "pass `!0!` pin `!!` and `!!`"
+        );
+        assert_eq!(
+            items::get(&conn, 2).unwrap().body.unwrap(),
+            "list `!0!` empty `!!`"
+        );
+        assert!(!projects::get(&conn, 1).unwrap().has_secrets);
+        // Ids go on from the old sequence.
+        let next = secrets::store(&conn, secrets::Owner::Project(1), "a `!!` b `!!`", None, 1);
+        assert!(next.is_ok());
+        assert_eq!(
+            secrets::empty_ids(&conn, secrets::Owner::Project(1)).unwrap(),
+            [8, 9]
+        );
     }
 
     #[test]

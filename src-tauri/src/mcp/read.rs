@@ -238,7 +238,7 @@ fn project_line(v: &Vault, id: i64) -> String {
         line.push_str(&format!(" · payments {payments}"));
     }
     let counts = p.overview.handles.len();
-    if counts > 0 || !p.overview.empty().is_empty() {
+    if counts > 0 || !p.overview.empties().is_empty() {
         line.push_str(" · overview has secrets");
     }
     line
@@ -745,19 +745,19 @@ pub(crate) mod tests {
             "{note}"
         );
         assert!(
-            lines[1].ends_with("secrets: [s2] [s3] · empty: Panel password"),
+            lines[1].ends_with("secrets: [s2] [s3] · empty: Panel password [s4]"),
             "{note}"
         );
         assert_eq!(
             lines[2],
-            "secret links: coffer://secret/s2 coffer://secret/s3"
+            "secret links: coffer://secret/s2 coffer://secret/s3 coffer://secret/s4"
         );
         assert_eq!(
             lines[3],
             "todos: todo:1 Renew SSL on Nimbus (overdue since 2026-12-01)"
         );
         assert!(note.ends_with(
-            "Host: `203.0.113.5`\nUser: `root`\nPassword: [s2]\nKey: [s3]\nPanel password: `!!`"
+            "Host: `203.0.113.5`\nUser: `root`\nPassword: [s2]\nKey: [s3]\nPanel password: [s4: empty]"
         ));
         let secure = call(&conn, "get", json!({ "targets": ["note:3"] })).unwrap();
         assert!(secure.ends_with("secure: the whole text is secret [n3] coffer://secret/n3"));
@@ -806,7 +806,7 @@ pub(crate) mod tests {
         let empty = call(&conn, "overview", json!({ "empty": true })).unwrap();
         assert_eq!(
             empty,
-            "1 empty secret for the owner to fill in Coffer:\n- note:1 Skyline/Servers/Nimbus server · Panel password"
+            "1 empty secret for the owner to fill in Coffer:\n- note:1 Skyline/Servers/Nimbus server · Panel password · [s4] coffer://secret/s4"
         );
     }
 
@@ -829,7 +829,7 @@ pub(crate) mod tests {
             todos.contains("todo:1 Renew SSL on Nimbus · Skyline · overdue since 2026-12-01 · note:1")
         );
         let todo = call(&conn, "get", json!({ "targets": ["todo:1"] })).unwrap();
-        assert!(todo.ends_with("PIN [s4]"), "{todo}");
+        assert!(todo.ends_with("PIN [s5]"), "{todo}");
         let none = call(&conn, "todos", json!({ "project": "none" })).unwrap();
         assert_eq!(none, "No open todos without a project.");
         let payments = call(&conn, "payments", json!({})).unwrap();

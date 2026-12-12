@@ -38,25 +38,29 @@ pub fn list(conn: &Connection) -> AppResult<Vec<ProjectSummary>> {
 }
 
 pub fn get(conn: &Connection, id: i64) -> AppResult<Project> {
-    Ok(conn.query_row(
+    let (mut project, legacy) = conn.query_row(
         &format!(
-            "SELECT id, name, readme, updated_at,
+            "SELECT id, name, readme, updated_at, readme_ciphertext IS NOT NULL AS sealed_list,
              (readme_ciphertext IS NOT NULL OR {}) AS has_secrets
              FROM projects WHERE id = ?1",
             stored::exists_sql("project", "projects.id")
         ),
         [id],
         |row| {
-            let readme: String = row.get("readme")?;
-            Ok(Project {
-                id: row.get("id")?,
-                name: row.get("name")?,
-                readme: stored::positional_text(&readme),
-                has_secrets: row.get("has_secrets")?,
-                updated_at: row.get("updated_at")?,
-            })
+            Ok((
+                Project {
+                    id: row.get("id")?,
+                    name: row.get("name")?,
+                    readme: row.get("readme")?,
+                    has_secrets: row.get("has_secrets")?,
+                    updated_at: row.get("updated_at")?,
+                },
+                row.get::<_, bool>("sealed_list")?,
+            ))
         },
-    )?)
+    )?;
+    project.readme = stored::positional_text(conn, std::mem::take(&mut project.readme), legacy)?;
+    Ok(project)
 }
 
 pub fn insert(conn: &Connection, name: &str, readme: &str, now: i64) -> AppResult<i64> {

@@ -261,13 +261,12 @@ fn line(v: &Vault, target: Target) -> String {
             Some(n) => {
                 let mut line = format!("note:{id} {} · {}", v.note_path(n), links::note(id));
                 if let Some(text) = &n.text {
-                    let empty: Vec<String> = text
-                        .empty()
-                        .into_iter()
-                        .map(|l| if l.is_empty() { "(no label)".into() } else { l })
-                        .collect();
-                    if !empty.is_empty() {
-                        line.push_str(&format!(" · empty: {}", empty.join(", ")));
+                    let empties = text.empties();
+                    if !empties.is_empty() {
+                        line.push_str(&format!(
+                            " · empty: {}",
+                            super::view::empty_labels(&empties)
+                        ));
                     }
                 }
                 line
@@ -1345,15 +1344,24 @@ fn contents(v: &Vault, target: Target) -> String {
                             if label.is_empty() || label.len() > 40 || label.contains('`') {
                                 return None;
                             }
-                            let handles: Vec<&str> = text
+                            let handles: Vec<String> = text
                                 .handles
                                 .iter()
-                                .filter(|h| value.contains(h.as_str()))
-                                .map(String::as_str)
+                                .zip(&text.empty)
+                                .filter_map(|(h, &empty)| {
+                                    let empty_form = format!("{}: empty]", h.trim_end_matches(']'));
+                                    if empty && value.contains(&empty_form) {
+                                        Some(format!("{h} (empty)"))
+                                    } else if !empty && value.contains(h.as_str()) {
+                                        Some(h.clone())
+                                    } else {
+                                        None
+                                    }
+                                })
                                 .collect();
                             Some(match (handles.is_empty(), value.contains("`!!`")) {
                                 (false, _) => format!("{label} {}", handles.join(" ")),
-                                (true, true) => format!("{label} (empty secret)"),
+                                (true, true) => format!("{label} (empty)"),
                                 (true, false) => label.to_string(),
                             })
                         })
@@ -1716,7 +1724,7 @@ mod tests {
         assert!(out.contains("note:1 · Skyline/Servers/Nimbus VPS"), "{out}");
         assert!(out.contains("tags: env/prod, hosting"), "{out}");
         assert!(
-            out.ends_with("Key: [s3]\nPassword: [s2]\nPanel: `!!`"),
+            out.ends_with("Key: [s3]\nPassword: [s2]\nPanel: [s4: empty]"),
             "{out}"
         );
 
@@ -1747,7 +1755,7 @@ mod tests {
         // Its line held nothing else, so it went too; the result says so.
         assert!(split.contains("there:\n  - Key: [s3]"), "{split}");
         assert!(
-            get(&conn, "note:1").ends_with("Password: [s2]\nPanel password: `!!`"),
+            get(&conn, "note:1").ends_with("Password: [s2]\nPanel password: [s4: empty]"),
             "{}",
             get(&conn, "note:1")
         );
@@ -1782,10 +1790,10 @@ mod tests {
         let copy = round_trip(
             &conn,
             "update",
-            json!({ "target": "todo:1", "text": "PIN [s4] again [s4]" }),
+            json!({ "target": "todo:1", "text": "PIN [s5] again [s5]" }),
         );
-        assert!(copy.contains("PIN [s4] again [s"), "{copy}");
-        assert!(!copy.contains("again [s4]"), "{copy}");
+        assert!(copy.contains("PIN [s5] again [s"), "{copy}");
+        assert!(!copy.contains("again [s5]"), "{copy}");
         let gone = write(
             &conn,
             "update",
@@ -1835,7 +1843,7 @@ mod tests {
 
         let note = round_trip(&conn, "delete", json!({ "targets": ["note:1"] }));
         assert!(
-            note.contains("- note:1 Skyline/Servers/Nimbus server · held Host, User, Password [s2], Key [s3], Panel password (empty secret)"),
+            note.contains("- note:1 Skyline/Servers/Nimbus server · held Host, User, Password [s2], Key [s3], Panel password [s4] (empty)"),
             "{note}"
         );
         round_trip(
@@ -1850,7 +1858,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("- todo:1 Renew SSL on Nimbus · secrets [s4]"),
+            out.contains("- todo:1 Renew SSL on Nimbus · secrets [s5]"),
             "{out}"
         );
         write(&conn, "delete", json!({ "targets": ["Demo"] })).unwrap();

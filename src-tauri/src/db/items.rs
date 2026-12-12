@@ -99,18 +99,25 @@ pub fn list(conn: &Connection) -> AppResult<Vec<ItemSummary>> {
 }
 
 pub fn get(conn: &Connection, id: i64) -> AppResult<Item> {
-    let (mut summary, body) = conn.query_row(
+    let (mut summary, body, legacy) = conn.query_row(
         &format!(
-            "SELECT {}, body FROM items WHERE id = ?1",
+            "SELECT {}, body, ciphertext IS NOT NULL AS sealed_list FROM items WHERE id = ?1",
             summary_columns()
         ),
         [id],
-        |row| Ok((to_summary(row)?, row.get::<_, Option<String>>("body")?)),
+        |row| {
+            Ok((
+                to_summary(row)?,
+                row.get::<_, Option<String>>("body")?,
+                row.get::<_, bool>("sealed_list")?,
+            ))
+        },
     )?;
     summary.tags = tags_of(conn, id)?;
     let body = match body {
         Some(_) if summary.secure => None,
-        body => body.map(|body| stored::positional_text(&body)),
+        Some(body) => Some(stored::positional_text(conn, body, legacy)?),
+        None => None,
     };
     Ok(Item { summary, body })
 }

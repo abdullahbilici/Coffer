@@ -55,6 +55,14 @@ pub fn valid(url: &str) -> bool {
                 None => target.starts_with('n') && digits(rest),
             }
         }
+        // An empty secret's field, opened to fill (`empty/n12.0`, the note's first `!!`).
+        "empty" => match target
+            .strip_prefix(['n', 'p', 't'])
+            .and_then(|r| r.split_once('.'))
+        {
+            Some((id, index)) => digits(id) && digits(index),
+            None => false,
+        },
         _ => false,
     }
 }
@@ -74,7 +82,8 @@ pub fn receive(app: &AppHandle, url: &str) {
 }
 
 /// `url` with a stored secret's handle (`secret/s41`) turned into the handle the main window
-/// finds it by: its text and position (`secret/n12.0`). Anything else is returned as it is.
+/// finds it by: its text and position among its filled secrets (`secret/n12.0`), or for an
+/// empty one among its empty ones (`empty/n12.0`). Anything else is returned as it is.
 pub fn locate(conn: &rusqlite::Connection, url: String) -> crate::error::AppResult<String> {
     let id = url
         .strip_prefix(SCHEME)
@@ -82,11 +91,18 @@ pub fn locate(conn: &rusqlite::Connection, url: String) -> crate::error::AppResu
         .and_then(|id| id.parse::<i64>().ok());
     let Some(id) = id else { return Ok(url) };
     use crate::db::secrets::{self, Owner};
-    Ok(match secrets::locate(conn, id)? {
-        Some((Owner::Item(note), at)) => secret(&format!("n{note}.{at}")),
-        Some((Owner::Project(project), at)) => secret(&format!("p{project}.{at}")),
-        Some((Owner::Todo(todo), at)) => secret(&format!("t{todo}.{at}")),
-        None => url,
+    let Some((owner, empty, at)) = secrets::locate(conn, id)? else {
+        return Ok(url);
+    };
+    let handle = match owner {
+        Owner::Item(note) => format!("n{note}.{at}"),
+        Owner::Project(project) => format!("p{project}.{at}"),
+        Owner::Todo(todo) => format!("t{todo}.{at}"),
+    };
+    Ok(if empty {
+        format!("{SCHEME}empty/{handle}")
+    } else {
+        secret(&handle)
     })
 }
 
@@ -110,6 +126,7 @@ mod tests {
             "coffer://secret/p3.1",
             "coffer://secret/t4.0",
             "coffer://secret/s41",
+            "coffer://empty/n12.0",
         ] {
             assert!(valid(ok), "{ok}");
         }

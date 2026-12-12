@@ -74,14 +74,15 @@ impl Owner {
     }
 }
 
-/// One sealed secret. `id` is `None` for a value not stored yet (or a copy to store anew).
+/// One secret: sealed, or empty (`None`) until the owner fills it. `id` is `None` for one not
+/// stored yet (or a copy to store anew).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub id: Option<i64>,
-    pub sealed: SecureBody,
+    pub sealed: Option<SecureBody>,
 }
 
-/// The sealed values of a text with secrets, in the order of its positional markers.
+/// The secrets of a text, in the order of its markers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spans {
     /// Written before migration 9: one sealed JSON list.
@@ -90,7 +91,7 @@ pub enum Spans {
 }
 
 impl Spans {
-    /// The same values as records to store anew (a merge adds them next to the vault's own).
+    /// The same secrets as records to store anew (a merge adds them next to the vault's own).
     pub fn fresh(&self) -> Self {
         match self {
             Self::Legacy(sealed) => Self::Legacy(sealed.clone()),
@@ -106,22 +107,34 @@ impl Spans {
         }
     }
 
-    /// The same records with the given ids, when there is one per record (a restore keeps
-    /// handles); otherwise unchanged.
-    pub fn with_ids(self, ids: &[i64]) -> Self {
-        match self {
-            Self::Records(records) if records.len() == ids.len() => Self::Records(
-                records
-                    .into_iter()
-                    .zip(ids)
-                    .map(|(r, &id)| Record {
-                        id: Some(id),
-                        sealed: r.sealed,
-                    })
-                    .collect(),
-            ),
-            other => other,
-        }
+    /// The same records with the given ids: `filled` for the filled ones and `empty` for the
+    /// empty ones, each in order, when the counts agree (a restore keeps handles); otherwise
+    /// that kind stays without ids.
+    pub fn with_ids(self, filled: &[i64], empty: &[i64]) -> Self {
+        let Self::Records(records) = self else {
+            return self;
+        };
+        let count = |empty: bool| {
+            records
+                .iter()
+                .filter(|r| r.sealed.is_none() == empty)
+                .count()
+        };
+        let (filled_ok, empty_ok) = (count(false) == filled.len(), count(true) == empty.len());
+        let (mut filled, mut empty) = (filled.iter(), empty.iter());
+        Self::Records(
+            records
+                .into_iter()
+                .map(|r| {
+                    let id = match r.sealed {
+                        Some(_) if filled_ok => filled.next().copied(),
+                        None if empty_ok => empty.next().copied(),
+                        _ => r.id,
+                    };
+                    Record { id, ..r }
+                })
+                .collect(),
+        )
     }
 
     /// The record ids in marker order; empty for a legacy text.
@@ -137,9 +150,22 @@ fn corrupted() -> AppError {
     AppError::Crypto("Corrupted secrets".to_string())
 }
 
-/// SQL that is true when `owner_kind`'s row `id_expr` has stored records.
+/// SQL that is true when `owner_kind`'s row `id_expr` has a filled stored secret.
 pub fn exists_sql(kind: &str, id_expr: &str) -> String {
-    format!("EXISTS (SELECT 1 FROM secrets WHERE owner_kind = '{kind}' AND owner_id = {id_expr})")
+    format!(
+        "EXISTS (SELECT 1 FROM secrets WHERE owner_kind = '{kind}' AND owner_id = {id_expr}
+         AND nonce IS NOT NULL)"
+    )
+}
+
+/// The record ids a stored template names, in reading order.
+pub fn marker_ids(stored: &str) -> Vec<i64> {
+    let mut ids = Vec::new();
+    secrets::replace_markers(stored, |id| {
+        ids.push(id as i64);
+        String::new()
+    });
+    ids
 }
 
 /// A stored template as a positional one, plus the record id behind each marker.
@@ -168,28 +194,12 @@ pub fn to_stored(positional: &str, ids: &[i64]) -> AppResult<String> {
 
 /// How many markers a template holds.
 pub fn marker_count(template: &str) -> usize {
-    let mut count = 0;
-    secrets::replace_markers(template, |_| {
-        count += 1;
-        String::new()
-    });
-    count
+    marker_ids(template).len()
 }
 
-/// A text as stored (its column value and old sealed list, if any) as a positional template and
-/// its spans.
-pub fn read(
-    conn: &Connection,
-    stored: String,
-    legacy: Option<SecureBody>,
-) -> AppResult<(String, Option<Spans>)> {
-    if let Some(legacy) = legacy {
-        return Ok((stored, Some(Spans::Legacy(legacy))));
-    }
-    let (template, ids) = positional(&stored);
-    if ids.is_empty() {
-        return Ok((stored, None));
-    }
+/// A stored text in full: every secret a marker into its records, empty ones included.
+fn read_full(conn: &Connection, stored: &str) -> AppResult<(String, Vec<Record>)> {
+    let (template, ids) = positional(stored);
     let records = ids
         .iter()
         .map(|&id| {
@@ -199,19 +209,61 @@ pub fn read(
             })
         })
         .collect::<AppResult<_>>()?;
-    Ok((template, Some(Spans::Records(records))))
+    Ok((template, records))
 }
 
-/// Only a positional template's marker text, for readers that don't need the values (search,
-/// masking): ids are dropped.
-pub fn positional_text(stored: &str) -> String {
-    positional(stored).0
+/// A full text as the app reads it: empty secrets written as `` `!!` ``, markers numbered over
+/// the filled ones only.
+fn as_positional(template: &str, records: Vec<Record>) -> (String, Option<Spans>) {
+    let mut filled = Vec::new();
+    let text = secrets::replace_markers(template, |k| match records.get(k) {
+        Some(Record {
+            sealed: Some(sealed),
+            id,
+        }) => {
+            filled.push(Record {
+                id: *id,
+                sealed: Some(sealed.clone()),
+            });
+            format!("`!{}!`", filled.len() - 1)
+        }
+        _ => "`!!`".to_string(),
+    });
+    let spans = (!filled.is_empty()).then_some(Spans::Records(filled));
+    (text, spans)
 }
 
-/// Stores `owner`'s records for a positional template and returns what its row holds: the
-/// stored template and the old sealed list (only for a legacy text). Records with an id keep
-/// it (moved here if another text held it); the rest get new ids; the owner's other records go.
-/// An id given twice is stored twice: the second becomes a copy.
+/// A text as stored (its column value and old sealed list, if any) as a positional template and
+/// its spans: empty secrets read `` `!!` ``.
+pub fn read(
+    conn: &Connection,
+    stored: String,
+    legacy: Option<SecureBody>,
+) -> AppResult<(String, Option<Spans>)> {
+    if let Some(legacy) = legacy {
+        return Ok((stored, Some(Spans::Legacy(legacy))));
+    }
+    let (template, records) = read_full(conn, &stored)?;
+    if records.is_empty() {
+        return Ok((stored, None));
+    }
+    Ok(as_positional(&template, records))
+}
+
+/// Only a positional template's text, for readers that don't need the values (the editors'
+/// templates, empty secrets): ids are dropped. A `legacy` text already is positional.
+pub fn positional_text(conn: &Connection, stored: String, legacy: bool) -> AppResult<String> {
+    if legacy {
+        return Ok(stored);
+    }
+    Ok(read(conn, stored, None)?.0)
+}
+
+/// Stores `owner`'s records for a template and returns what its row holds: the stored template
+/// and the old sealed list (only for a legacy text). Records with an id keep it (moved here if
+/// another text held it); the rest get new ids; the owner's other records go. An id given twice
+/// is stored twice: the second becomes a copy. Every literal `` `!!` `` becomes an empty record,
+/// reusing the owner's empty ones the template doesn't name, in order.
 pub fn write(
     conn: &Connection,
     owner: Owner,
@@ -219,27 +271,50 @@ pub fn write(
     spans: Option<&Spans>,
     now: i64,
 ) -> AppResult<(String, Option<SecureBody>)> {
-    let records = match spans {
-        None | Some(Spans::Legacy(_)) => {
-            conn.execute(
-                "DELETE FROM secrets WHERE owner_kind = ?1 AND owner_id = ?2",
-                params![owner.kind(), owner.id()],
-            )?;
-            let legacy = match spans {
-                Some(Spans::Legacy(sealed)) => Some(sealed.clone()),
-                _ if marker_count(template) > 0 => return Err(corrupted()),
-                _ => None,
-            };
-            return Ok((template.to_string(), legacy));
-        }
-        Some(Spans::Records(records)) => records,
+    if let Some(Spans::Legacy(sealed)) = spans {
+        conn.execute(
+            "DELETE FROM secrets WHERE owner_kind = ?1 AND owner_id = ?2",
+            params![owner.kind(), owner.id()],
+        )?;
+        return Ok((template.to_string(), Some(sealed.clone())));
+    }
+    let mut records: Vec<Record> = match spans {
+        Some(Spans::Records(records)) => records.clone(),
+        _ => Vec::new(),
     };
     if marker_count(template) != records.len() {
         return Err(corrupted());
     }
+    // Empty records this text holds now and the template doesn't name: `!!` take them first.
+    let named: HashSet<i64> = records.iter().filter_map(|r| r.id).collect();
+    let mut spare: Vec<i64> = stored_ids(conn, owner)?
+        .into_iter()
+        .filter(|id| {
+            !named.contains(id) && get(conn, *id).is_ok_and(|(o, s)| o == owner && s.is_none())
+        })
+        .collect();
+    spare.reverse();
+    let template = secrets::replace_empty_spans(template, |_| {
+        records.push(Record {
+            id: spare.pop(),
+            sealed: None,
+        });
+        format!("`!{}!`", records.len() - 1)
+    });
+    if records.is_empty() {
+        conn.execute(
+            "DELETE FROM secrets WHERE owner_kind = ?1 AND owner_id = ?2",
+            params![owner.kind(), owner.id()],
+        )?;
+        return Ok((template, None));
+    }
     let mut ids = Vec::with_capacity(records.len());
     let mut seen = HashSet::new();
-    for record in records {
+    for record in &records {
+        let (nonce, ciphertext) = match &record.sealed {
+            Some(sealed) => (Some(&sealed.nonce), Some(&sealed.ciphertext)),
+            None => (None, None),
+        };
         let id = match record.id {
             Some(id) if seen.insert(id) => {
                 conn.execute(
@@ -248,14 +323,7 @@ pub fn write(
                      ON CONFLICT (id) DO UPDATE SET owner_kind = excluded.owner_kind,
                      owner_id = excluded.owner_id, nonce = excluded.nonce,
                      ciphertext = excluded.ciphertext",
-                    params![
-                        id,
-                        owner.kind(),
-                        owner.id(),
-                        record.sealed.nonce,
-                        record.sealed.ciphertext,
-                        now
-                    ],
+                    params![id, owner.kind(), owner.id(), nonce, ciphertext, now],
                 )?;
                 id
             }
@@ -263,13 +331,7 @@ pub fn write(
                 conn.execute(
                     "INSERT INTO secrets (owner_kind, owner_id, nonce, ciphertext, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        owner.kind(),
-                        owner.id(),
-                        record.sealed.nonce,
-                        record.sealed.ciphertext,
-                        now
-                    ],
+                    params![owner.kind(), owner.id(), nonce, ciphertext, now],
                 )?;
                 let id = conn.last_insert_rowid();
                 seen.insert(id);
@@ -285,13 +347,27 @@ pub fn write(
         ),
         params![owner.kind(), owner.id()],
     )?;
-    Ok((to_stored(template, &ids)?, None))
+    Ok((to_stored(&template, &ids)?, None))
 }
 
-/// `owner`'s text as a positional template and its spans. `NotFound` for a secure note.
-pub fn load(conn: &Connection, owner: Owner) -> AppResult<(String, Option<Spans>)> {
+/// The ids of `owner`'s records in the order its stored text names them.
+fn stored_ids(conn: &Connection, owner: Owner) -> AppResult<Vec<i64>> {
+    let (table, text, _, _, filter) = owner.columns();
+    let stored: Option<String> = conn
+        .query_row(
+            &format!("SELECT {text} FROM {table} WHERE id = ?1{filter}"),
+            [owner.id()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(stored.map(|s| marker_ids(&s)).unwrap_or_default())
+}
+
+/// `owner`'s stored text and old sealed list. `NotFound` for a secure note.
+fn row(conn: &Connection, owner: Owner) -> AppResult<(String, Option<SecureBody>)> {
     let (table, text, nonce, ciphertext, filter) = owner.columns();
-    let (stored, legacy) = conn.query_row(
+    Ok(conn.query_row(
         &format!(
             "SELECT {text} AS text, {nonce} AS nonce, {ciphertext} AS ciphertext FROM {table}
              WHERE id = ?1{filter}"
@@ -306,8 +382,38 @@ pub fn load(conn: &Connection, owner: Owner) -> AppResult<(String, Option<Spans>
                 .map(|(nonce, ciphertext)| SecureBody { nonce, ciphertext });
             Ok((stored.unwrap_or_default(), legacy))
         },
-    )?;
+    )?)
+}
+
+/// `owner`'s text as a positional template and its spans. `NotFound` for a secure note.
+pub fn load(conn: &Connection, owner: Owner) -> AppResult<(String, Option<Spans>)> {
+    let (stored, legacy) = row(conn, owner)?;
     read(conn, stored, legacy)
+}
+
+/// `owner`'s text in full: every secret, empty ones too, a marker into its spans. A legacy text
+/// comes as it is (empty secrets still `` `!!` ``). `NotFound` for a secure note.
+pub fn load_full(conn: &Connection, owner: Owner) -> AppResult<(String, Option<Spans>)> {
+    let (stored, legacy) = row(conn, owner)?;
+    if let Some(legacy) = legacy {
+        return Ok((stored, Some(Spans::Legacy(legacy))));
+    }
+    let (template, records) = read_full(conn, &stored)?;
+    let spans = (!records.is_empty()).then_some(Spans::Records(records));
+    Ok((if spans.is_some() { template } else { stored }, spans))
+}
+
+/// The ids of `owner`'s empty secrets, in reading order.
+pub fn empty_ids(conn: &Connection, owner: Owner) -> AppResult<Vec<i64>> {
+    match load_full(conn, owner) {
+        Ok((_, Some(Spans::Records(records)))) => Ok(records
+            .iter()
+            .filter(|r| r.sealed.is_none())
+            .filter_map(|r| r.id)
+            .collect()),
+        Ok(_) | Err(AppError::NotFound) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Writes `owner`'s text and its records. Leaves `updated_at` to the caller.
@@ -337,20 +443,21 @@ pub fn store(
     Ok(())
 }
 
-/// A record's owner and sealed value.
-pub fn get(conn: &Connection, id: i64) -> AppResult<(Owner, SecureBody)> {
+/// A record's owner and sealed value (`None` while empty).
+pub fn get(conn: &Connection, id: i64) -> AppResult<(Owner, Option<SecureBody>)> {
     let row = conn
         .query_row(
             "SELECT owner_kind, owner_id, nonce, ciphertext FROM secrets WHERE id = ?1",
             [id],
             |row| {
+                let nonce: Option<Vec<u8>> = row.get("nonce")?;
+                let ciphertext: Option<Vec<u8>> = row.get("ciphertext")?;
                 Ok((
                     row.get::<_, String>("owner_kind")?,
                     row.get::<_, i64>("owner_id")?,
-                    SecureBody {
-                        nonce: row.get("nonce")?,
-                        ciphertext: row.get("ciphertext")?,
-                    },
+                    nonce
+                        .zip(ciphertext)
+                        .map(|(nonce, ciphertext)| SecureBody { nonce, ciphertext }),
                 ))
             },
         )
@@ -372,14 +479,24 @@ pub fn owner_of(conn: &Connection, id: i64) -> AppResult<Option<Owner>> {
         .transpose()
 }
 
-/// Where record `id` sits: its text and its position among that text's markers.
-pub fn locate(conn: &Connection, id: i64) -> AppResult<Option<(Owner, usize)>> {
+/// Where record `id` sits, as the app finds it: its text, whether it is empty, and its position
+/// among that text's filled secrets (or among its empty ones).
+pub fn locate(conn: &Connection, id: i64) -> AppResult<Option<(Owner, bool, usize)>> {
     let Some(owner) = owner_of(conn, id)? else {
         return Ok(None);
     };
-    let (_, spans) = load(conn, owner)?;
-    let at = spans.and_then(|s| s.ids().iter().position(|&i| i == Some(id)));
-    Ok(at.map(|at| (owner, at)))
+    let Ok((_, Some(Spans::Records(records)))) = load_full(conn, owner) else {
+        return Ok(None);
+    };
+    let Some(at) = records.iter().position(|r| r.id == Some(id)) else {
+        return Ok(None);
+    };
+    let empty = records[at].sealed.is_none();
+    let before = records[..at]
+        .iter()
+        .filter(|r| r.sealed.is_none() == empty)
+        .count();
+    Ok(Some((owner, empty, before)))
 }
 
 /// Every text still holding a sealed list, with its positional template.
@@ -454,7 +571,7 @@ pub fn ids_of(conn: &Connection, owner: Owner) -> AppResult<Vec<i64>> {
 /// Gives `to` the text of `from` with copies of its records under new ids: a duplicated note
 /// gets its own secrets.
 pub fn copy_all(conn: &Connection, from: Owner, to: Owner, now: i64) -> AppResult<()> {
-    let (template, spans) = load(conn, from)?;
+    let (template, spans) = load_full(conn, from)?;
     store(conn, to, &template, spans.map(|s| s.fresh()).as_ref(), now)
 }
 
@@ -489,7 +606,7 @@ mod tests {
     fn new(n: u8) -> Record {
         Record {
             id: None,
-            sealed: sealed(n),
+            sealed: Some(sealed(n)),
         }
     }
 
@@ -542,7 +659,7 @@ mod tests {
 
         let moved = Record {
             id: Some(id),
-            sealed: sealed(1),
+            sealed: Some(sealed(1)),
         };
         let twice = Spans::Records(vec![moved.clone(), moved]);
         store(&conn, b, "`!0!` `!1!`", Some(&twice), 2).unwrap();

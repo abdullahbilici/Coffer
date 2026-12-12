@@ -69,7 +69,12 @@ impl Handle {
 /// The value behind a handle, for the user to see or copy.
 pub fn reveal(conn: &Connection, key: &VaultKey, handle: Handle) -> AppResult<Zeroizing<String>> {
     let sealed = match handle.source {
-        Source::Secret => return open_with(key, &stored::get(conn, handle.id)?.1),
+        Source::Secret => {
+            let sealed = stored::get(conn, handle.id)?.1.ok_or_else(|| {
+                AppError::Invalid("That secret is empty: fill it in Coffer first".to_string())
+            })?;
+            return open_with(key, &sealed);
+        }
         Source::Note => match items::encrypted(conn, handle.id)? {
             // A secure note is one secret: only its whole body has a handle.
             Encrypted::Secure(sealed) if handle.index.is_none() => return open_with(key, &sealed),

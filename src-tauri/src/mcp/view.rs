@@ -20,9 +20,13 @@ use crate::{
 
 /// A readable text (note body, overview, todo description) and the handle behind each marker.
 pub struct Text {
-    /// Positional template: secrets are `` `!0!` ``, `` `!1!` ``, … in reading order.
+    /// Every secret, filled or empty, is a marker (`` `!0!` ``, `` `!1!` ``, …) in reading
+    /// order. A legacy text keeps its empty secrets as `` `!!` ``.
     pub template: String,
+    /// `[s41]` (or `[n12.0]` in a legacy text) per marker.
     pub handles: Vec<String>,
+    /// Per marker: an empty secret, still to be filled.
+    pub empty: Vec<bool>,
     /// Still one sealed list: its secrets can't move yet.
     pub legacy: bool,
 }
@@ -34,51 +38,81 @@ impl Text {
             Owner::Project(_) => 'p',
             Owner::Todo(_) => 't',
         };
-        let (handles, legacy) = match spans {
-            None => (Vec::new(), false),
+        let (handles, empty, legacy) = match spans {
+            None => (Vec::new(), Vec::new(), false),
             Some(Spans::Legacy(_)) => {
                 let count = crate::db::secrets::marker_count(&template);
                 let handles = (0..count)
                     .map(|k| format!("[{letter}{}.{k}]", owner.id()))
                     .collect();
-                (handles, true)
+                (handles, vec![false; count], true)
             }
             Some(Spans::Records(records)) => (
                 records
                     .iter()
                     .map(|r| format!("[s{}]", r.id.unwrap_or_default()))
                     .collect(),
+                records.iter().map(|r| r.sealed.is_none()).collect(),
                 false,
             ),
         };
         Self {
             template,
             handles,
+            empty,
             legacy,
         }
     }
 
-    /// The text as Claude reads and writes it.
+    /// The text as Claude reads and writes it: `[s41]`, and `[s42: empty]` for an empty secret.
     pub fn shown(&self) -> String {
-        secrets::replace_markers(&self.template, |k| {
-            self.handles.get(k).cloned().unwrap_or_default()
+        secrets::replace_markers(&self.template, |k| match self.handles.get(k) {
+            Some(h) if self.empty.get(k) == Some(&true) => {
+                format!("{}: empty]", h.trim_end_matches(']'))
+            }
+            Some(h) => h.clone(),
+            None => String::new(),
         })
     }
 
-    /// Labels of the empty secrets (`` `!!` ``), "" for one without a label.
-    pub fn empty(&self) -> Vec<String> {
-        secrets::empty_fields(&self.template)
+    /// The handles of filled secrets.
+    pub fn filled(&self) -> Vec<&str> {
+        self.handles
+            .iter()
+            .zip(&self.empty)
+            .filter(|(_, empty)| !**empty)
+            .map(|(h, _)| h.as_str())
+            .collect()
     }
 
-    /// `secrets: [s41] [s42] · empty: Password`, or nothing.
+    /// Each empty secret's field label ("" without one) and handle (`None` in a legacy text).
+    pub fn empties(&self) -> Vec<(String, Option<String>)> {
+        let mut handles = Vec::new();
+        let text = secrets::replace_markers(&self.template, |k| {
+            if self.empty.get(k) == Some(&true) {
+                handles.push(self.handles[k].clone());
+                "`!!`".to_string()
+            } else {
+                "`!0!`".to_string()
+            }
+        });
+        let mut handles = handles.into_iter();
+        secrets::empty_fields(&text)
+            .into_iter()
+            .map(|label| (label, if self.legacy { None } else { handles.next() }))
+            .collect()
+    }
+
+    /// `secrets: [s41] · empty: Password [s42]`, or nothing.
     fn summary(&self) -> Vec<String> {
         let mut parts = Vec::new();
-        if !self.handles.is_empty() {
-            parts.push(format!("secrets: {}", self.handles.join(" ")));
+        let filled = self.filled();
+        if !filled.is_empty() {
+            parts.push(format!("secrets: {}", filled.join(" ")));
         }
-        let empty = self.empty();
-        if !empty.is_empty() {
-            parts.push(format!("empty: {}", empty_labels(&empty)));
+        let empties = self.empties();
+        if !empties.is_empty() {
+            parts.push(format!("empty: {}", empty_labels(&empties)));
         }
         parts
     }
@@ -98,12 +132,12 @@ impl Text {
     /// `2 secrets, 1 empty`, or "".
     fn counts(&self) -> String {
         let mut parts = Vec::new();
-        match self.handles.len() {
+        match self.filled().len() {
             0 => {}
             1 => parts.push("1 secret".to_string()),
             n => parts.push(format!("{n} secrets")),
         }
-        match self.empty().len() {
+        match self.empties().len() {
             0 => {}
             n => parts.push(format!("{n} empty")),
         }
@@ -111,23 +145,29 @@ impl Text {
     }
 }
 
-/// `Password, API key`; unlabelled ones are counted.
-fn empty_labels(labels: &[String]) -> String {
-    let named: Vec<&str> = labels
+/// `Password [s42], API key [s43]`, or the label alone without a handle.
+pub fn empty_labels(empties: &[(String, Option<String>)]) -> String {
+    empties
         .iter()
-        .map(String::as_str)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let unnamed = labels.len() - named.len();
-    let mut parts: Vec<String> = named.into_iter().map(str::to_string).collect();
-    if unnamed > 0 {
-        parts.push(if parts.is_empty() {
-            unnamed.to_string()
-        } else {
-            format!("{unnamed} more")
-        });
-    }
-    parts.join(", ")
+        .map(|(label, handle)| {
+            let label = if label.is_empty() {
+                "(no label)"
+            } else {
+                label
+            };
+            match handle {
+                Some(h) => format!("{label} {h}"),
+                None => label.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A text as stored, every secret (filled or empty) a handle.
+fn full_text(conn: &Connection, owner: Owner) -> AppResult<Text> {
+    let (template, spans) = crate::db::secrets::load_full(conn, owner)?;
+    Ok(Text::new(template, spans.as_ref(), owner))
 }
 
 pub struct Project {
@@ -174,12 +214,14 @@ impl Vault {
         let mut projects: Vec<Project> = rows
             .projects
             .into_iter()
-            .map(|p| Project {
-                id: p.id,
-                overview: Text::new(p.readme, p.readme_secrets.as_ref(), Owner::Project(p.id)),
-                name: p.name,
+            .map(|p| {
+                Ok(Project {
+                    id: p.id,
+                    overview: full_text(conn, Owner::Project(p.id))?,
+                    name: p.name,
+                })
             })
-            .collect();
+            .collect::<AppResult<_>>()?;
         projects.sort_by_key(|p| p.name.to_lowercase());
         let mut folders: Vec<Folder> = rows
             .folders
@@ -196,15 +238,11 @@ impl Vault {
             .items
             .into_iter()
             .map(|i| {
-                let owner = Owner::Item(i.id);
                 let text = match i.body {
                     Body::Secure(_) => None,
-                    Body::Plain(text) => Some(Text::new(text, None, owner)),
-                    Body::Inline { template, secrets } => {
-                        Some(Text::new(template, Some(&secrets), owner))
-                    }
+                    _ => Some(full_text(conn, Owner::Item(i.id))?),
                 };
-                Note {
+                Ok(Note {
                     id: i.id,
                     project_id: i.project_id,
                     folder_id: i.folder_id,
@@ -212,22 +250,20 @@ impl Vault {
                     tags: i.tags,
                     updated_at: i.updated_at,
                     text,
-                }
+                })
             })
-            .collect();
+            .collect::<AppResult<_>>()?;
         notes.sort_by_key(|n| n.title.to_lowercase());
         let todos = rows
             .todos
             .into_iter()
-            .map(|t| Todo {
-                description: Text::new(
-                    t.description.clone(),
-                    t.secrets.as_ref(),
-                    Owner::Todo(t.id),
-                ),
-                row: t,
+            .map(|t| {
+                Ok(Todo {
+                    description: full_text(conn, Owner::Todo(t.id))?,
+                    row: t,
+                })
             })
-            .collect();
+            .collect::<AppResult<_>>()?;
         Ok(Self {
             projects,
             folders,
@@ -641,48 +677,39 @@ impl Vault {
 
     /// Every empty secret, with where it is and its label.
     pub fn empty_secrets(&self) -> Vec<String> {
+        let line = |place: String, (label, handle): (String, Option<String>)| {
+            let label = if label.is_empty() {
+                "(no label)".to_string()
+            } else {
+                label
+            };
+            match handle {
+                Some(h) => format!(
+                    "{place} · {label} · {h} {}",
+                    links::secret(h.trim_matches(['[', ']']))
+                ),
+                None => format!("{place} · {label}"),
+            }
+        };
         let mut out = Vec::new();
         for n in &self.notes {
             if let Some(text) = &n.text {
-                for label in text.empty() {
-                    out.push(format!(
-                        "note:{} {} · {}",
-                        n.id,
-                        self.note_path(n),
-                        or_unlabelled(&label)
-                    ));
+                for empty in text.empties() {
+                    out.push(line(format!("note:{} {}", n.id, self.note_path(n)), empty));
                 }
             }
         }
         for p in &self.projects {
-            for label in p.overview.empty() {
-                out.push(format!(
-                    "project:{} {} overview · {}",
-                    p.id,
-                    p.name,
-                    or_unlabelled(&label)
-                ));
+            for empty in p.overview.empties() {
+                out.push(line(format!("project:{} {} overview", p.id, p.name), empty));
             }
         }
         for t in &self.todos {
-            for label in t.description.empty() {
-                out.push(format!(
-                    "todo:{} {} · {}",
-                    t.row.id,
-                    t.row.title,
-                    or_unlabelled(&label)
-                ));
+            for empty in t.description.empties() {
+                out.push(line(format!("todo:{} {}", t.row.id, t.row.title), empty));
             }
         }
         out
-    }
-}
-
-fn or_unlabelled(label: &str) -> &str {
-    if label.is_empty() {
-        "(no label)"
-    } else {
-        label
     }
 }
 
