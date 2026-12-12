@@ -131,3 +131,7 @@ Right-click any project, folder or note for more.
 ## Built with
 
 [Tauri](https://tauri.app), [React](https://react.dev), Rust and SQLite.
+
+## License
+
+[MIT](LICENSE)
