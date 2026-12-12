@@ -1,7 +1,7 @@
 //! Changes another process makes to the vault file, e.g. `coffer --mcp` editing notes. SQLite's
-//! `data_version` moves whenever another connection commits, so the app checks it when its main
-//! window gains focus and every couple of seconds while that window can be seen, and tells
-//! every window to reload when it moved.
+//! `data_version` moves whenever another connection commits, so the app checks it when its
+//! window gains focus and every couple of seconds while the window can be seen, and has it
+//! reload when it moved.
 
 use std::{
     sync::atomic::{AtomicI64, Ordering},
@@ -13,10 +13,10 @@ use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
-    capture::MAIN_LABEL, commands::sealing, db, error::AppResult, state::AppState, time::now_millis,
+    MAIN_LABEL, commands::sealing, db, error::AppResult, state::AppState, time::now_millis,
 };
 
-/// Tells every window to reload the tree. Mirrored by `useVault`.
+/// Tells the window to reload the tree. Mirrored by `useVault`.
 pub const VAULT_CHANGED: &str = "vault-changed";
 
 const POLL: Duration = Duration::from_secs(2);
@@ -35,7 +35,7 @@ fn moved(conn: &Connection, seen: &AtomicI64) -> AppResult<bool> {
     Ok(before != UNSEEN && before != version)
 }
 
-/// Checks for outside changes and, if there were any, has every window reload. They count as
+/// Checks for outside changes and, if there were any, has the window reload. They count as
 /// changes for the next backup, and while the vault is unlocked, a text an undo brought back in
 /// the old secret storage is converted at once.
 pub fn check(app: &AppHandle) -> bool {

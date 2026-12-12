@@ -1,8 +1,6 @@
 //! Tauri command handlers. Keep them thin: validate input, take locks, delegate to `db`.
 
-pub mod assistant;
 pub mod backup;
-pub mod capture;
 pub mod changes;
 pub mod folders;
 pub mod items;

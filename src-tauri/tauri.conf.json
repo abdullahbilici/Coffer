@@ -28,8 +28,7 @@
     ],
     "security": {
       "csp": null
-    },
-    "macOSPrivateApi": true
+    }
   },
   "plugins": {
     "deep-link": {

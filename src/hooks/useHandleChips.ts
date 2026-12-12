@@ -6,7 +6,8 @@ import { toggled } from "../lib/sets";
 import type { Session } from "./useSession";
 
 /**
- * Secret chips for an assistant reply. `handles[k]` names the secret behind marker k (see
+ * Secret chips for handles shown as markup (a change's diff, a handle pasted into search).
+ * `handles[k]` names the secret behind marker k (see
  * `withSecretChips`); each value is fetched on its first unhide or copy (Touch ID only if the
  * window is closed) and dropped when the window closes, like `useSecrets`.
  */

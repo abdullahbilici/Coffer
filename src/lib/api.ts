@@ -2,15 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** Mirrors `AppError` in `src-tauri/src/error.rs`. */
 export type ErrorKind =
-  | "locked"
-  | "notFound"
-  | "invalid"
-  | "auth"
-  | "crypto"
-  | "keychain"
-  | "file"
-  | "network"
-  | "database";
+  "locked" | "notFound" | "invalid" | "auth" | "crypto" | "keychain" | "file" | "database";
 
 export type AppError = { kind: ErrorKind; message: string };
 
@@ -30,20 +22,6 @@ export type BackupSettings = {
   lastError: string | null;
 };
 
-export type AssistantSettings = {
-  /** The assistant and quick capture are on; off, nothing talks to a model server. */
-  enabled: boolean;
-  /** Base URL of an Ollama server. */
-  url: string;
-  model: string;
-  /** What the assistant should know; it reads this but never edits it. */
-  context: string;
-  /** An API key is stored in the Keychain. */
-  hasApiKey: boolean;
-  /** How long the model stays loaded after a request; `null`: while Coffer is open. */
-  keepAliveSecs: number | null;
-};
-
 /** Mirrors `db::settings::Settings`. */
 export type Settings = {
   /** `null`: until the screen locks. */
@@ -53,13 +31,10 @@ export type Settings = {
   /** Copied secrets are kept out of clipboard history. */
   clipboardConcealed: boolean;
   backup: BackupSettings;
-  assistant: AssistantSettings;
   /** `coffer --mcp` may answer an MCP client. */
   mcpAccess: boolean;
   /** While MCP access is on, it may also create, change, move and delete (undoably). */
   mcpEdit: boolean;
-  /** Opens quick capture from any app, e.g. `Alt+Shift+Space` (see `lib/shortcut.ts`). */
-  captureShortcut: string | null;
 };
 
 /** Mirrors `merge::Candidate`: a project in a backup. */
@@ -90,77 +65,6 @@ export type MaskedPreview = {
   kept: string[];
   vaultChanged: boolean;
 };
-
-export type Conversation = {
-  id: number;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  /** A reply is being written right now. */
-  replying: boolean;
-};
-
-export type ToolCall = { id: string; name: string; arguments: Record<string, unknown> };
-
-/** A value in a draft: the user's own (masked when secret), or a stored secret's handle. */
-export type DraftValue = { text: string; secret: boolean } | { handle: string };
-
-/** Mirrors `assistant::draft::Line`. */
-export type DraftLine = {
-  sign: "add" | "change" | "remove";
-  label: string;
-  value: DraftValue | null;
-};
-
-/** Mirrors `assistant::draft::Entry`. */
-export type DraftEntry = {
-  kind: "project" | "folder" | "note" | "todo" | "payment";
-  action: "add" | "edit" | "rename" | "move" | "delete" | "done" | "cancel";
-  title: string;
-  detail: string | null;
-  lines: DraftLine[];
-};
-
-/** Mirrors `assistant::draft::Group`: the changes to one project. */
-export type DraftGroup = { project: string; new: boolean; entries: DraftEntry[] };
-
-export type DraftStatus = "pending" | "applied" | "discarded";
-
-/** Mirrors `assistant::Turn`. Assistant text may hold secret handles like `[n12.0]`. */
-export type Turn =
-  | { role: "user"; text: string; paste?: string }
-  | {
-      role: "assistant";
-      text: string;
-      toolCalls: ToolCall[];
-      stopped: boolean;
-      /** Reasoning the model wrote before `text`. */
-      thinking?: string;
-    }
-  | { role: "tool"; callId: string; name: string; result: string }
-  | { role: "draft"; groups: DraftGroup[]; status: DraftStatus };
-
-export type Message = Turn & { id: number; createdAt: number };
-
-/** Mirrors `commands::assistant::AssistantEvent`. */
-/** Mirrors `assistant::ollama::Phase`: where the model call in progress is. */
-export type ReplyPhase = "loading" | "reading" | "writing";
-
-export type AssistantEvent =
-  /** The reply's text so far, and the reasoning written before it. */
-  | { type: "text"; conversationId: number; text: string; thinking: string }
-  | { type: "phase"; conversationId: number; phase: ReplyPhase }
-  /** An import starts `part` of `parts`; `groups` is what the parts before it drafted. */
-  | {
-      type: "progress";
-      conversationId: number;
-      part: number;
-      parts: number;
-      groups: DraftGroup[];
-    }
-  | { type: "message"; conversationId: number; message: Message }
-  | { type: "done"; conversationId: number }
-  | { type: "failed"; conversationId: number; message: string };
 
 export type ProjectSummary = { id: number; name: string };
 
@@ -397,25 +301,6 @@ export const api = {
   /** Tool calls in the last `days` days, or everything kept when `null`. */
   mcpUsage: (days: number | null) => invoke<McpUsage>("mcp_usage", { days }),
   clearMcpUsage: () => invoke<void>("clear_mcp_usage"),
-  /** `null` switches quick capture's shortcut off. */
-  setCaptureShortcut: (shortcut: string | null) =>
-    invoke<void>("set_capture_shortcut", { shortcut }),
-
-  /** Quick capture's own window: hide it, take the keyboard back, fit it to its content. */
-  hideCapture: () => invoke<void>("hide_capture"),
-  focusCapture: () => invoke<void>("focus_capture"),
-  fitCapture: (height: number) => invoke<void>("fit_capture", { height }),
-  /** Brings the main window forward on a conversation. */
-  openInCoffer: (conversationId: number) => invoke<void>("open_in_coffer", { conversationId }),
-
-  /** `apiKey`: `null` keeps the stored key, `""` removes it. */
-  saveAssistantSettings: (
-    url: string,
-    model: string,
-    context: string,
-    apiKey: string | null,
-    keepAliveSecs: number | null,
-  ) => invoke<Settings>("save_assistant_settings", { url, model, context, apiKey, keepAliveSecs }),
   mergeCandidates: (path: string, passphrase: string) =>
     invoke<MergeCandidate[]>("merge_candidates", { path, passphrase }),
   /** What merging `projects` (backup ids) would create, one line each. Changes nothing. */
@@ -433,7 +318,7 @@ export const api = {
   /** The `coffer://` link waiting to be opened, once. */
   /** `DEV` or `DEV INSECURE` in a debug build; release builds never ask. */
   devBadge: () => invoke<string | null>("dev_badge"),
-  /** Looks for changes another process made; every window reloads if there were. */
+  /** Looks for changes another process made; the window reloads if there were. */
   checkVault: () => invoke<boolean>("check_vault"),
   takeLink: () => invoke<string | null>("take_link"),
   listChanges: () => invoke<ChangeView[]>("list_changes"),
@@ -447,32 +332,7 @@ export const api = {
     invoke<string>("reveal_change_secret", { change, handle }),
   clearChanges: () => invoke<void>("clear_changes"),
   setMcpEdit: (on: boolean) => invoke<void>("set_mcp_edit", { on }),
-  setAssistantEnabled: (on: boolean) => invoke<Settings>("set_assistant_enabled", { on }),
-  /** Loads the model in the background if it isn't loaded yet; resolves at once. */
-  warmUpAssistant: () => invoke<void>("warm_up_assistant"),
-  /** Uses the stored API key only when `url` is the saved one and no key is typed. */
-  assistantModels: (url: string, apiKey: string | null) =>
-    invoke<string[]>("assistant_models", { url, apiKey }),
-  listConversations: () => invoke<Conversation[]>("list_conversations"),
-  getConversation: (id: number) => invoke<Message[]>("get_conversation", { id }),
-  renameConversation: (id: number, title: string) =>
-    invoke<void>("rename_conversation", { id, title }),
-  deleteConversation: (id: number) => invoke<void>("delete_conversation", { id }),
-  /** Starts a reply in the background; it arrives as `assistant-event`s. */
-  /** `paste`: text to import with the message. */
-  sendMessage: (conversationId: number | null, text: string, paste: string | null = null) =>
-    invoke<{ conversation: Conversation; message: Message }>("send_message", {
-      conversationId,
-      text,
-      paste,
-    }),
-  /** Applies a drafted change set in one transaction; returns the draft marked applied. */
-  applyDraft: (conversationId: number, messageId: number) =>
-    invoke<Message>("apply_draft", { conversationId, messageId }),
-  discardDraft: (conversationId: number, messageId: number) =>
-    invoke<Message>("discard_draft", { conversationId, messageId }),
-  cancelReply: (conversationId: number) => invoke<void>("cancel_reply", { conversationId }),
-  /** The value behind a handle the assistant wrote, e.g. `n12.0`. */
+  /** The value behind a handle pasted into search, e.g. `n12.0`. */
   revealHandle: (handle: string) => invoke<string>("reveal_handle", { handle }),
 
   vaultIsEmpty: () => invoke<boolean>("vault_is_empty"),

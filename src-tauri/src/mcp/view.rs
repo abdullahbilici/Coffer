@@ -5,8 +5,8 @@
 
 use rusqlite::Connection;
 
+use super::spend;
 use crate::{
-    assistant::spend,
     db::{
         items::Body,
         payments::{self, Payment},

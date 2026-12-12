@@ -1,30 +1,21 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  Cable,
-  DatabaseBackup,
-  type LucideIcon,
-  SlidersHorizontal,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { Cable, DatabaseBackup, type LucideIcon, SlidersHorizontal, X } from "lucide-react";
 import type { Copy, Run } from "../../app/actions";
 import type { Appearance } from "../../hooks/useAppearance";
 import type { Session } from "../../hooks/useSession";
 import { useSettings } from "../../hooks/useSettings";
 import { IconButton } from "../ui/IconButton";
-import { AssistantSection } from "./AssistantSection";
 import { BackupSection } from "./BackupSection";
 import { GeneralSection } from "./GeneralSection";
 import { IntegrationsSection } from "./IntegrationsSection";
 import styles from "./SettingsModal.module.css";
 
-type Section = "general" | "backup" | "assistant" | "integrations";
+type Section = "general" | "backup" | "integrations";
 
 const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "backup", label: "Backup", icon: DatabaseBackup },
-  { id: "assistant", label: "Assistant", icon: Sparkles },
   { id: "integrations", label: "Integrations", icon: Cable },
 ];
 
@@ -40,8 +31,6 @@ type Props = {
   onImported: () => Promise<void>;
   /** After projects were merged in from a backup. */
   onMerged: () => Promise<void>;
-  /** The assistant was switched on or off. */
-  onAssistantChange: (enabled: boolean) => void;
   onClose: () => void;
 };
 
@@ -112,17 +101,6 @@ export function SettingsModal(props: Props) {
                 onRestored={props.onRestored}
                 onImported={props.onImported}
                 onMerged={props.onMerged}
-              />
-            )}
-            {section === "assistant" && settings && (
-              <AssistantSection
-                assistant={settings.assistant}
-                onChange={(assistant) => {
-                  setSettings({ ...settings, assistant });
-                  props.onAssistantChange(assistant.enabled);
-                }}
-                session={session}
-                run={run}
               />
             )}
             {section === "integrations" && settings && (

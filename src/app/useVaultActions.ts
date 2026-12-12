@@ -227,7 +227,6 @@ export function useVaultActions({
       forgetChange: (id) => mutate(() => api.forgetChange(id)),
       emptyTrash: () => mutate(() => api.emptyTrash()),
       clearChanges: () => mutate(() => api.clearChanges()),
-      selectAssistant: () => select({ kind: "assistant" }),
       editPayment: (id, projectId) =>
         guarded(() => select({ kind: "paymentEditor", id, projectId })),
       savePayment: (input: SavePaymentInput) => saveFromEditor(() => api.savePayment(input)),

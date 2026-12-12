@@ -4,11 +4,12 @@
 use serde_json::{Value, json};
 
 use super::{
+    Spec,
     fail::{Fail, ToolResult},
     target::{Target, container, holder, resolve},
     view::{Note, Vault},
 };
-use crate::{assistant::tools::Spec, db::payments::Payment};
+use crate::db::payments::Payment;
 
 /// Whole notes `search` returns by default and at most.
 const SEARCH_WHOLE: usize = 5;

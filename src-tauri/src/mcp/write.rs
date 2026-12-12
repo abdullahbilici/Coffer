@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::{
+    Spec,
     fail::{Fail, ToolResult},
     read::{flag, list, required, text},
     target::{Target, container, resolve, segments, walk},
@@ -16,7 +17,6 @@ use super::{
     view::Vault,
 };
 use crate::{
-    assistant::tools::Spec,
     commands::{required_name, valid_date},
     db::{
         Change,

@@ -94,7 +94,7 @@ pub fn reseal_inline_with(
     Ok(Some((template, Spans::Records(records))))
 }
 
-/// Decrypts a whole sealed text: a secure body, a conversation title or message.
+/// Decrypts a whole sealed text, e.g. a secure body.
 pub fn open_with(key: &VaultKey, sealed: &SecureBody) -> AppResult<Zeroizing<String>> {
     crypto::decrypt(key, &sealed.nonce, &sealed.ciphertext)
 }

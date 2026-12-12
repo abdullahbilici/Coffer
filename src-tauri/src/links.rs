@@ -1,5 +1,5 @@
 //! `coffer://` links: `note/12`, `project/3`, `folder/7` and `secret/s41` or `secret/n12.0` (a
-//! secret's handle, see `assistant::handles`) open the main window there. The latest link waits until the main
+//! secret's handle, see `handles`) open the main window there. The latest link waits until the main
 //! window takes it (`take`), so one that launched Coffer, or came while it was locked, isn't
 //! lost.
 
@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::capture::MAIN_LABEL;
+use crate::MAIN_LABEL;
 
 const SCHEME: &str = "coffer://";
 /// Tells the main window a link is waiting. Mirrored by `App`.
