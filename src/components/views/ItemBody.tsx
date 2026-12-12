@@ -19,6 +19,8 @@ type Props = {
   title?: ReactNode;
   /** A secret chip to point out, by marker index. */
   highlight?: number;
+  /** An empty secret to open for filling, by its place among the `!!`. */
+  fill?: number;
   /** Stores a new body; lets empty secrets be filled in place. */
   onSaveBody?: (body: string) => Promise<void>;
 };
@@ -31,7 +33,7 @@ const WHOLE_BODY = 0;
  * Secrets open masked; decrypted text lives only as long as this component.
  */
 export function ItemBody(props: Props) {
-  const { item, session, run, onCopy, title, highlight, onSaveBody } = props;
+  const { item, session, run, onCopy, title, highlight, fill, onSaveBody } = props;
   const { plaintext, shown, toggle, copyAll, chips } = useSecrets({
     readable: item.body ?? "",
     protected: item.secure || item.hasSecrets,
@@ -76,7 +78,7 @@ export function ItemBody(props: Props) {
         </div>
       ) : (
         <div className={styles.content}>
-          <Markdown source={source} chips={{ ...chips, highlight }} size="md" />
+          <Markdown source={source} chips={{ ...chips, highlight, openEmpty: fill }} size="md" />
         </div>
       )}
     </div>

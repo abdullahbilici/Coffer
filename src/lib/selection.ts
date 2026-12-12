@@ -3,7 +3,7 @@ export type Selection =
   | { kind: "project"; id: number }
   | { kind: "folder"; id: number }
   /** `secret`: the index of a secret chip to point out (a `coffer://secret/…` link). */
-  | { kind: "item"; id: number; secret?: number }
+  | { kind: "item"; id: number; secret?: number; empty?: number }
   | { kind: "newItem"; projectId: number; folderId: number | null }
   | { kind: "tag"; path: string }
   | { kind: "todos" }

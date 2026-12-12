@@ -2,7 +2,7 @@
 //! click to undo it, and what it deleted, to restore or let go for good. Nothing here decrypts:
 //! texts show their secrets as handles.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -51,6 +51,8 @@ pub struct ChangeView {
 #[serde(rename_all = "camelCase")]
 pub struct SecretMove {
     handle: String,
+    /// It moved while still empty.
+    empty: bool,
     from: TextRef,
     to: TextRef,
 }
@@ -140,6 +142,7 @@ pub fn list_changes(state: State<AppState>) -> AppResult<Vec<ChangeView>> {
                 logged.undone_by.is_none() && !changes::drifted(&conn, logged.id)?.is_empty();
             let mut names = names.clone();
             names.learn(&rows);
+            names.learn_empties(&conn, &rows)?;
             let entries = rows
                 .iter()
                 .filter(|r| r.kind != Kind::Secret)
@@ -159,6 +162,7 @@ pub fn list_changes(state: State<AppState>) -> AppResult<Vec<ChangeView>> {
                     let to = owner(r.after.as_ref()?)?;
                     (from != to).then(|| SecretMove {
                         handle: format!("s{}", r.id),
+                        empty: r.after.as_ref().is_some_and(|a| a["nonce"].is_null()),
                         from: names.text_ref(&from.0, from.1),
                         to: names.text_ref(&to.0, to.1),
                     })
@@ -271,6 +275,8 @@ struct Names {
     folders: HashMap<i64, (String, Option<i64>)>,
     items: HashMap<i64, String>,
     todos: HashMap<i64, String>,
+    /// Secret records that are empty (as the change left them, or now).
+    empty: HashSet<i64>,
 }
 
 impl Names {
@@ -289,6 +295,36 @@ impl Names {
             names.todos.insert(t.id, t.title);
         }
         Ok(names)
+    }
+
+    /// Which secrets the change's texts name are empty: as its own secret rows hold them, or
+    /// as the vault holds them now.
+    fn learn_empties(&mut self, conn: &Connection, rows: &[Row]) -> AppResult<()> {
+        let mut known = HashSet::new();
+        for row in rows.iter().filter(|r| r.kind == Kind::Secret) {
+            known.insert(row.id);
+            if let Some(snap) = row.after.as_ref().or(row.before.as_ref())
+                && snap["nonce"].is_null()
+            {
+                self.empty.insert(row.id);
+            }
+        }
+        for row in rows.iter().filter(|r| r.kind != Kind::Secret) {
+            for snap in [&row.before, &row.after].into_iter().flatten() {
+                let text = ["body", "readme", "description"]
+                    .iter()
+                    .find_map(|k| snap[*k].as_str())
+                    .unwrap_or_default();
+                for id in crate::db::secrets::marker_ids(text) {
+                    if known.insert(id)
+                        && matches!(crate::db::secrets::get(conn, id), Ok((_, None)))
+                    {
+                        self.empty.insert(id);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn learn(&mut self, rows: &[Row]) {
@@ -387,8 +423,8 @@ fn text(snap: &Value, key: &str) -> String {
     snap[key].as_str().unwrap_or_default().to_string()
 }
 
-/// A snapshot's readable text with its secrets as handles.
-fn shown(kind: Kind, id: i64, snap: &Value) -> Option<String> {
+/// A snapshot's readable text with its secrets as handles and empty ones as `` `!!` ``.
+fn shown(kind: Kind, id: i64, snap: &Value, empty: &HashSet<i64>) -> Option<String> {
     let (column, sealed, letter) = match kind {
         Kind::Item if snap["secure"].as_i64() == Some(1) => return None,
         Kind::Item => ("body", "ciphertext", 'n'),
@@ -401,6 +437,8 @@ fn shown(kind: Kind, id: i64, snap: &Value) -> Option<String> {
     Some(secrets::replace_markers(template, |n| {
         if legacy {
             format!("[{letter}{id}.{n}]")
+        } else if empty.contains(&(n as i64)) {
+            "`!!`".to_string()
         } else {
             format!("[s{n}]")
         }
@@ -500,8 +538,14 @@ fn entry(row: &Row, names: &Names) -> EntryView {
             }
             Kind::Secret => {}
         }
-        let before = row.before.as_ref().and_then(|s| shown(row.kind, row.id, s));
-        let after = row.after.as_ref().and_then(|s| shown(row.kind, row.id, s));
+        let before = row
+            .before
+            .as_ref()
+            .and_then(|s| shown(row.kind, row.id, s, &names.empty));
+        let after = row
+            .after
+            .as_ref()
+            .and_then(|s| shown(row.kind, row.id, s, &names.empty));
         if before != after {
             lines = diff(
                 before.as_deref().unwrap_or(""),
@@ -531,7 +575,7 @@ fn entry(row: &Row, names: &Names) -> EntryView {
             Kind::Folder => names.steps(s["project_id"].as_i64(), s["parent_id"].as_i64()),
             _ => names.steps(s["project_id"].as_i64(), s["folder_id"].as_i64()),
         },
-        text: shown(row.kind, row.id, s),
+        text: shown(row.kind, row.id, s, &names.empty),
         secure: s["secure"].as_i64() == Some(1),
     };
     EntryView {
@@ -627,10 +671,15 @@ mod tests {
     #[test]
     fn snapshots_show_secrets_as_handles() {
         let new = serde_json::json!({ "body": "p `!41!`", "ciphertext": null, "secure": 0 });
-        assert_eq!(shown(Kind::Item, 3, &new).unwrap(), "p [s41]");
+        let none = HashSet::new();
+        assert_eq!(shown(Kind::Item, 3, &new, &none).unwrap(), "p [s41]");
+        assert_eq!(
+            shown(Kind::Item, 3, &new, &HashSet::from([41])).unwrap(),
+            "p `!!`"
+        );
         let old = serde_json::json!({ "readme": "p `!0!`", "readme_ciphertext": { "hex": "00" } });
-        assert_eq!(shown(Kind::Project, 2, &old).unwrap(), "p [p2.0]");
+        assert_eq!(shown(Kind::Project, 2, &old, &none).unwrap(), "p [p2.0]");
         let secure = serde_json::json!({ "secure": 1 });
-        assert_eq!(shown(Kind::Item, 3, &secure), None);
+        assert_eq!(shown(Kind::Item, 3, &secure, &none), None);
     }
 }

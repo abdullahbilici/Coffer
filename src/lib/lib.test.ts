@@ -142,6 +142,13 @@ describe("linkTarget", () => {
     expect(linkTarget("coffer://secret/n12")).toEqual({ kind: "item", id: 12, secret: null });
     expect(linkTarget("coffer://secret/p3.0")).toEqual({ kind: "project", id: 3 });
     expect(linkTarget("coffer://secret/t4.0")).toEqual({ kind: "todo", id: 4 });
+    expect(linkTarget("coffer://empty/n12.1")).toEqual({
+      kind: "item",
+      id: 12,
+      secret: null,
+      empty: 1,
+    });
+    expect(linkTarget("coffer://empty/p3.0")).toEqual({ kind: "project", id: 3 });
   });
 
   it("ignores anything else", () => {
@@ -151,6 +158,7 @@ describe("linkTarget", () => {
       "coffer://note/1/2",
       "https://note/1",
       "coffer://todo/1",
+      "coffer://empty/n12",
     ]) {
       expect(linkTarget(url)).toBeNull();
     }

@@ -23,12 +23,14 @@ type Props = {
   onCopy: Copy;
   /** A secret chip to point out, by marker index. */
   highlight?: number;
+  /** An empty secret to open for filling, by its place among the note's `!!`. */
+  fill?: number;
 };
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export function ItemView(props: Props) {
-  const { itemId, tree, session, run, actions, onSave, onCopy, highlight } = props;
+  const { itemId, tree, session, run, actions, onSave, onCopy, highlight, fill } = props;
   const [item, setItem] = useState<Item | null>(null);
   const [editing, setEditing] = useState<SaveItemInput | null>(null);
   const summary = tree.items.find((i) => i.id === itemId);
@@ -122,6 +124,7 @@ export function ItemView(props: Props) {
           run={run}
           onCopy={onCopy}
           highlight={highlight}
+          fill={fill}
           onSaveBody={(body) => actions.saveNoteBody(item, body)}
           title={
             <>

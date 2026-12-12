@@ -1,6 +1,7 @@
 /** Where a `coffer://` link points (mirrors `links.rs`). */
 export type LinkTarget =
-  | { kind: "item"; id: number; secret: number | null }
+  /** `secret`: a filled secret to point out; `empty`: an empty one to open for filling. */
+  | { kind: "item"; id: number; secret: number | null; empty?: number }
   | { kind: "project"; id: number }
   | { kind: "folder"; id: number }
   | { kind: "todo"; id: number };
@@ -20,6 +21,14 @@ export function linkTarget(url: string): LinkTarget | null {
     const id = number(target);
     if (id === null) return null;
     return kind === "note" ? { kind: "item", id, secret: null } : { kind, id };
+  }
+  if (kind === "empty") {
+    const empty = /^([npt])(\d+)\.(\d+)$/.exec(target);
+    if (!empty) return null;
+    const [, letter, idText, indexText] = empty;
+    const id = Number(idText);
+    if (letter === "n") return { kind: "item", id, secret: null, empty: Number(indexText) };
+    return letter === "p" ? { kind: "project", id } : { kind: "todo", id };
   }
   if (kind !== "secret") return null;
   const match = /^([npt])(\d+)(?:\.(\d+))?$/.exec(target);

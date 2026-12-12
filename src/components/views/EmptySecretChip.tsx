@@ -8,6 +8,8 @@ type Props = {
   className?: string;
   /** Saves a value in this place; without it the chip only shows. */
   onFill?: (value: string) => Promise<void>;
+  /** Starts with its field open and focused, scrolled into view (a link to it). */
+  open?: boolean;
 };
 
 /**
@@ -15,8 +17,8 @@ type Props = {
  * a masked secret with a pen and "empty"; clicked, it becomes a password field in the same
  * place: Enter saves, Esc or leaving it cancels.
  */
-export function EmptySecretChip({ className, onFill }: Props) {
-  const [editing, setEditing] = useState(false);
+export function EmptySecretChip({ className, onFill, open = false }: Props) {
+  const [editing, setEditing] = useState(open);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -37,6 +39,9 @@ export function EmptySecretChip({ className, onFill }: Props) {
           autoComplete="off"
           spellCheck={false}
           autoFocus
+          ref={(field) => {
+            if (open) field?.scrollIntoView({ block: "center" });
+          }}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {

@@ -206,7 +206,7 @@ export type ChangeView = {
   drifted: boolean;
   entries: ChangeEntry[];
   /** Secrets it moved from one text to another. */
-  secretMoves: { handle: string; from: TextRef; to: TextRef }[];
+  secretMoves: { handle: string; empty: boolean; from: TextRef; to: TextRef }[];
 };
 
 /** A note, project overview or todo. */

@@ -22,6 +22,8 @@ export type MarkdownChips = {
   highlight?: number;
   /** Fills the n-th empty secret (`` `!!` ``) with a value; without it they only show. */
   onFillEmpty?: (index: number, value: string) => Promise<void>;
+  /** An empty secret to open for filling at once, e.g. from a link. */
+  openEmpty?: number;
 };
 
 // Chip state goes through context so `components` stays stable; recreating it would remount
@@ -89,9 +91,9 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
 }
 
 function Empty({ index }: { index: number }) {
-  const { onFillEmpty } = useChips();
+  const { onFillEmpty, openEmpty } = useChips();
   const fill = onFillEmpty && ((value: string) => onFillEmpty(index, value));
-  return <EmptySecretChip className={styles.chip} onFill={fill} />;
+  return <EmptySecretChip className={styles.chip} onFill={fill} open={openEmpty === index} />;
 }
 
 const components = {

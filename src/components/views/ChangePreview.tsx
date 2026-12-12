@@ -57,7 +57,7 @@ function collect(change: ChangeView) {
     for (const line of entry.lines) texts.push(line.text);
     texts.push(wholeSecret(entry) ?? "");
   }
-  for (const move of change.secretMoves) texts.push(`[${move.handle}]`);
+  for (const move of change.secretMoves) texts.push(move.empty ? "`!!`" : `[${move.handle}]`);
   // One list of handles for the whole change, so every chip of a secret shares its state.
   const { source, handles } = withSecretChips(texts.join("\u0000"));
   const sources = source.split("\u0000");

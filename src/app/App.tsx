@@ -147,7 +147,13 @@ export function App() {
         if (!item) return missing();
         expansion.expandTo(item.projectId, item.folderId);
         const secret = target.secret ?? undefined;
-        return nav.select({ kind: "item", id: item.id, ...(secret !== undefined && { secret }) });
+        const { empty } = target;
+        return nav.select({
+          kind: "item",
+          id: item.id,
+          ...(secret !== undefined && { secret }),
+          ...(empty !== undefined && { empty }),
+        });
       }
       case "project":
         if (!vault.projects.some((p) => p.id === target.id)) return missing();
@@ -229,9 +235,10 @@ export function App() {
       case "item":
         return (
           <ItemView
-            key={`${selection.id}:${selection.secret}`}
+            key={`${selection.id}:${selection.secret}:${selection.empty}`}
             itemId={selection.id}
             highlight={selection.secret}
+            fill={selection.empty}
             onSave={saveItem}
             {...shared}
           />
