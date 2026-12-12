@@ -4,6 +4,7 @@ Finding things
 - Check Coffer before answering anything about a project's servers, hosts, domains, logins, credentials, keys, accounts, payments or todos.
 - Coffer doesn't know which repo you work in. Look in your memory for the Coffer project of this repo; if there is none, find it with overview or search (ask the owner when unsure) and save it to your memory, e.g. "Coffer project: Skyline (project:3)".
 - search returns the best notes whole, so one call is usually enough. Use get for a known id or path, overview for the layout.
+- To have the owner look at or fill something, call show with it: Coffer opens there. coffer:// links aren't clickable in most chats.
 - Targets everywhere: note:12, folder:7, project:3, todo:4, payment:2, a coffer:// link, or a path like Skyline/Servers/Nimbus server.
 
 Secrets
@@ -12,7 +13,7 @@ Secrets
 
 Writing (once the owner allows edits)
 - Search before creating, and update what exists instead of adding a duplicate: names are unique within a folder.
-- Keep notes practical: one note per server, service or account; fields as lines Label: `value`; `!!` where a secret goes: it becomes an empty secret with its own handle, shown in the result. Tell the owner that handle or its link (coffer://secret/s42) to fill it in Coffer; the link opens its field.
+- Keep notes practical: one note per server, service or account; fields as lines Label: `value`; `!!` where a secret goes: it becomes an empty secret with its own handle, shown in the result. Then call show with that handle: Coffer opens with its field ready, and tell the owner which field to fill.
 - You may restructure anything: rename, retag, move, merge and split notes, folders and projects, todos and payments. Prefer edit_text for small changes; update text replaces the whole text.
 - Secrets travel by handle: write [s41] into another note to move that secret there (merge, split); drop a handle to delete it. Keep [s42: empty] as it is to keep an empty secret. You can't write a value: put `!!` where a new one goes.
 - Every write returns a change id. The owner sees your changes in Coffer and can undo them; undo your own mistakes with undo. Say in your reply what you changed in Coffer, with its path.

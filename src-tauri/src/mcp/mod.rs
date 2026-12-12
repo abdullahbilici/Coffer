@@ -11,6 +11,7 @@
 mod fail;
 mod log;
 mod read;
+mod show;
 mod spend;
 mod target;
 mod text;
@@ -143,6 +144,9 @@ impl RpcError {
     }
 }
 
+/// Opens a `coffer://` link.
+type Opener = Box<dyn Fn(&str) -> std::io::Result<()>>;
+
 struct Server {
     open: Box<dyn Fn() -> AppResult<Connection>>,
     /// For write tools only, opened per call.
@@ -156,6 +160,8 @@ struct Server {
     usage: Option<Connection>,
     /// Tells this server's calls apart from another's in the statistics.
     session: String,
+    /// Opens a `coffer://` link for `show`: macOS's `open`, or a stand-in in tests.
+    opener: Opener,
 }
 
 impl Server {
@@ -169,9 +175,17 @@ impl Server {
             conn: None,
             client: String::new(),
             open_usage: None,
+            opener: Box::new(show::open_link),
             usage: None,
             session: session_id(),
         }
+    }
+
+    /// Opens links with `open` instead of macOS's `open`.
+    #[cfg(test)]
+    fn with_opener(mut self, open: impl Fn(&str) -> std::io::Result<()> + 'static) -> Self {
+        self.opener = Box::new(open);
+        self
     }
 
     fn with_usage(mut self, open: impl Fn() -> AppResult<Connection> + 'static) -> Self {
@@ -267,7 +281,9 @@ impl Server {
                         },
                     })
                 };
-                let reads = read::catalog().into_iter().chain([log::spec()]);
+                let reads = read::catalog()
+                    .into_iter()
+                    .chain([log::spec(), show::spec()]);
                 let mut list: Vec<Value> = reads.map(|spec| describe(spec, true)).collect();
                 list.extend(
                     write::catalog()
@@ -322,17 +338,22 @@ impl Server {
             return Ok(write::run(&writer, &self.client, &today, name, args));
         }
         let changes = name == log::spec().name;
-        if !changes && !read::catalog().iter().any(|spec| spec.name == name) {
+        let showing = name == show::spec().name;
+        if !changes && !showing && !read::catalog().iter().any(|spec| spec.name == name) {
             return Err(RpcError::new(
                 INVALID_PARAMS,
                 format!("Unknown tool {name}"),
             ));
         }
-        let conn = self.vault()?;
+        self.vault()?;
+        let conn = self.conn.as_mut().expect("vault() opened it");
+        let opener = &self.opener;
         read(conn, |conn| {
             let vault = view::Vault::load(conn, &today)?;
             Ok::<_, AppError>(if changes {
                 log::run(conn, &vault, args)
+            } else if showing {
+                show::run(conn, &vault, args, opener.as_ref())
             } else {
                 read::run(&vault, name, args)
             })
@@ -402,7 +423,7 @@ pub fn usage_path() -> AppResult<PathBuf> {
 pub fn tool_names() -> Vec<&'static str> {
     read::catalog()
         .into_iter()
-        .chain([log::spec()])
+        .chain([log::spec(), show::spec()])
         .chain(write::catalog())
         .map(|spec| spec.name)
         .collect()
@@ -487,6 +508,8 @@ mod tests {
                 move || db::open_writer(&writer),
             )
             .with_usage(move || usage::open(&stats))
+            // Tests never bring the real app forward.
+            .with_opener(|url| Err(std::io::Error::other(format!("would open {url}"))))
         }
 
         fn usage(&self) -> PathBuf {
@@ -655,7 +678,7 @@ mod tests {
         );
         let tools = responses[1]["result"]["tools"].as_array().unwrap();
         let read_only = |t: &&Value| t["annotations"]["readOnlyHint"] == true;
-        assert_eq!(tools.iter().filter(read_only).count(), 6);
+        assert_eq!(tools.iter().filter(read_only).count(), 7);
         assert_eq!(tools[1]["inputSchema"]["required"], json!(["query"]));
         let note = text(&responses[2]);
         assert!(
@@ -763,7 +786,7 @@ mod tests {
                 call(2, "create", note.clone()),
             ],
         );
-        assert_eq!(names(&off[0]).len(), 14);
+        assert_eq!(names(&off[0]).len(), 15);
         assert_eq!(text(&off[1]), format!("Error: {EDIT_OFF}"));
         assert_eq!(off[1]["result"]["isError"], true);
 
@@ -825,6 +848,39 @@ mod tests {
             })
             .unwrap();
         assert!(!dump.contains("Stripe"));
+    }
+
+    #[test]
+    fn show_opens_through_the_opener_and_counts_as_a_call() {
+        let vault = TempVault::new("show");
+        vault.allow(true);
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = std::rc::Rc::clone(&opened);
+        let mut server = vault.server().with_opener(move |url| {
+            seen.borrow_mut().push(url.to_string());
+            Ok(())
+        });
+        let out = exchange(
+            &mut server,
+            &[
+                call(
+                    1,
+                    "show",
+                    json!({ "target": "Acme Corp/Infra/Hosting panel" }),
+                ),
+                call(2, "show", json!({ "target": "note:99" })),
+            ],
+        );
+        assert_eq!(
+            text(&out[0]),
+            "Opened Coffer at note:1 Acme Corp/Infra/Hosting panel."
+        );
+        assert_eq!(out[1]["result"]["isError"], true);
+        assert_eq!(*opened.borrow(), ["coffer://note/1"]);
+        let stats = usage::open(&vault.usage()).unwrap();
+        let report = usage::report(&stats, 0, &tool_names()).unwrap();
+        let show = report.tools.iter().find(|t| t.tool == "show").unwrap();
+        assert_eq!((show.calls, show.errors), (2, 1));
     }
 
     #[test]
