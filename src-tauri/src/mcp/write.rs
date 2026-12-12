@@ -89,7 +89,7 @@ pub fn catalog() -> Vec<Spec> {
         },
         Spec {
             name: "update",
-            description: "Change an existing thing. Only the fields you pass change:\n- name: rename a project, folder, note (its title), todo or payment.\n- text: replace the WHOLE text of a note, a project's overview or a todo's description. For a few lines, edit_text is safer and cheaper.\n- tags (replaces all), add_tags, remove_tags: notes.\n- done, due (YYYY-MM-DD or null), note (linked note or null): todos.\n- amount with amount_from (a new price from that date, default today), currency, cycle, start, cancel (YYYY-MM-DD or null): payments.\nSecrets are handles like [s41]: keep, reorder or drop them (a dropped secret is deleted, undoably), or write a handle from another note, overview or todo to move that secret here; the same handle twice keeps a copy. `!!` adds an empty secret with a new handle; [s42: empty] keeps an existing one. You can't write a value. A secure note's text is one secret: it takes name and tags, and moves or deletes whole. Returns the result as get shows it, plus the lines each moved secret changed where it was (a line left holding only its label goes).\nExample: update {\"target\": \"todo:4\", \"done\": true}",
+            description: "Change an existing thing. Only the fields you pass change:\n- name: rename a project, folder, note (its title), todo or payment.\n- text: replace the WHOLE text of a note, a project's overview or a todo's description. For a few lines, edit_text is safer and cheaper.\n- tags (replaces all), add_tags, remove_tags: notes.\n- done, due (YYYY-MM-DD or null), note (linked note or null): todos.\n- amount with amount_from (a new price from that date, default today), currency, cycle, start, cancel (YYYY-MM-DD or null): payments.\nSecrets are handles like [s41]: keep or reorder them, or write a handle from another note, overview or todo to move that secret here. Text that leaves out a handle it held is refused, naming the secrets it would delete, unless you pass drop_secrets: true (deleting is undoable); the same handle twice keeps a copy. `!!` adds an empty secret with a new handle; [s42: empty] keeps an existing one. You can't write a value. A secure note's text is one secret: it takes name and tags, and moves or deletes whole. Returns the result as get shows it, plus the lines each moved secret changed where it was (a line left holding only its label goes).\nExample: update {\"target\": \"todo:4\", \"done\": true}",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -108,13 +108,14 @@ pub fn catalog() -> Vec<Spec> {
                     "cycle": { "type": "string", "enum": ["monthly", "yearly", "once"] },
                     "start": date("First due date"),
                     "cancel": date("Cancel date (nothing is due from then)"),
+                    "drop_secrets": { "type": "boolean", "description": "Let text delete secrets it no longer names." },
                 },
                 "required": ["target"],
             }),
         },
         Spec {
             name: "edit_text",
-            description: "Replace exact text in a note, a project's overview or a todo's description, like find and replace. Each old must occur exactly once (add neighbouring text to make it unique, or set all: true); an empty old appends new at the end. Edits apply in order, all or none. Copy old from get's output, handles included; handles follow update's rules (a handle from elsewhere moves that secret here). Use it for small changes; for a rewrite, update text.\nExample: edit_text {\"target\": \"Skyline/Servers/Nimbus server\", \"edits\": [{\"old\": \"Host: `203.0.113.5`\", \"new\": \"Host: `203.0.113.6`\"}]}",
+            description: "Replace exact text in a note, a project's overview or a todo's description, like find and replace. Each old must occur exactly once (add neighbouring text to make it unique, or set all: true); an empty old appends new at the end. Edits apply in order, all or none. Copy old from get's output, handles included; handles follow update's rules (a handle from elsewhere moves that secret here; removing one needs drop_secrets: true). Use it for small changes; for a rewrite, update text.\nExample: edit_text {\"target\": \"Skyline/Servers/Nimbus server\", \"edits\": [{\"old\": \"Host: `203.0.113.5`\", \"new\": \"Host: `203.0.113.6`\"}]}",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -131,6 +132,7 @@ pub fn catalog() -> Vec<Spec> {
                             "required": ["old", "new"],
                         },
                     },
+                    "drop_secrets": { "type": "boolean", "description": "Let the edits delete secrets." },
                 },
                 "required": ["target", "edits"],
             }),
@@ -196,6 +198,8 @@ struct Cx<'a> {
     v: &'a Vault,
     rec: Recorder,
     now: i64,
+    /// The call allows a text to lose secrets it holds (`drop_secrets`).
+    drop_secrets: bool,
 }
 
 /// Runs a write tool in one transaction with its change-log entry.
@@ -211,6 +215,7 @@ pub fn run(conn: &Connection, client: &str, today: &str, name: &str, args: &Valu
         v: &v,
         rec: Recorder::new(),
         now,
+        drop_secrets: flag(args, "drop_secrets"),
     };
     let done = match name {
         "create" => create(&mut cx, args)?,
@@ -382,9 +387,86 @@ fn tags(args: &Value, key: &str) -> Vec<String> {
 }
 
 /// Stores `text` for `owner` (just created or existing), handles moving secrets.
+/// Stores `text` for `owner` (just created or existing), handles moving secrets. A secret the
+/// text held that it no longer names (and that didn't move to another text) is refused unless
+/// the call passed `drop_secrets`: a rewrite must never lose one by accident.
 fn write_text(cx: &mut Cx, owner: Owner, text: &str) -> ToolResult<Vec<String>> {
+    let before = stored_ids(cx.conn, owner)?;
     let composed = compose(cx.conn, cx.v, owner, text)?;
-    texts::store(cx.conn, cx.v, &mut cx.rec, owner, composed, cx.now)
+    let lines = texts::store(cx.conn, cx.v, &mut cx.rec, owner, composed, cx.now)?;
+    if cx.drop_secrets {
+        return Ok(lines);
+    }
+    let after = stored_ids(cx.conn, owner)?;
+    let mut dropped = Vec::new();
+    for id in before.into_iter().filter(|id| !after.contains(id)) {
+        if crate::db::secrets::owner_of(cx.conn, id)?.is_none() {
+            dropped.push(id);
+        }
+    }
+    if dropped.is_empty() {
+        return Ok(lines);
+    }
+    let text = match owner {
+        Owner::Item(id) => cx.v.note(id).and_then(|n| n.text.as_ref()),
+        Owner::Project(id) => cx.v.project(id).map(|p| &p.overview),
+        Owner::Todo(id) => cx.v.todo(id).map(|t| &t.description),
+    };
+    let named: Vec<String> = dropped
+        .iter()
+        .map(|id| {
+            let handle = format!("[s{id}]");
+            let empty = text.is_some_and(|t| {
+                t.handles
+                    .iter()
+                    .zip(&t.empty)
+                    .any(|(h, e)| *h == handle && *e)
+            });
+            let label = text
+                .map(|t| t.shown())
+                .and_then(|shown| {
+                    let key = if empty {
+                        format!("[s{id}: empty]")
+                    } else {
+                        handle.clone()
+                    };
+                    shown
+                        .lines()
+                        .find(|line| line.contains(&key))
+                        .and_then(|line| line.split_once(':'))
+                        .map(|(label, _)| {
+                            label
+                                .trim()
+                                .trim_start_matches(['-', '*', '#', ' '])
+                                .to_string()
+                        })
+                })
+                .filter(|label| !label.is_empty() && !label.starts_with('['));
+            match (label, empty) {
+                (Some(label), true) => format!("{handle} ({label}, empty)"),
+                (Some(label), false) => format!("{handle} ({label})"),
+                (None, true) => format!("{handle} (empty)"),
+                (None, false) => handle,
+            }
+        })
+        .collect();
+    Err(Fail::invalid(format!(
+        "Nothing changed: this would delete {}. Keep their handles in the text (an empty one \
+as [s42: empty]), move them to another note, or pass drop_secrets: true to delete them \
+(undoable).",
+        named.join(", ")
+    )))
+}
+
+/// The ids of the secrets `owner`'s text names now; none for a text not stored yet.
+fn stored_ids(conn: &Connection, owner: Owner) -> ToolResult<Vec<i64>> {
+    match crate::db::secrets::load_full(conn, owner) {
+        Ok((_, spans)) => Ok(spans
+            .map(|s| s.ids().into_iter().flatten().collect())
+            .unwrap_or_default()),
+        Err(AppError::NotFound) => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 // create
@@ -1739,10 +1821,32 @@ mod tests {
             "{out}"
         );
 
-        let dropped = round_trip(
+        // Leaving handles out is refused, naming them, and changes nothing.
+        let before = state(&conn);
+        let refused = write(
             &conn,
             "update",
             json!({ "target": "note:1", "text": "Password: [s2]" }),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused.message,
+            "Nothing changed: this would delete [s3] (Key), [s4] (Panel, empty). Keep their \
+handles in the text (an empty one as [s42: empty]), move them to another note, or pass \
+drop_secrets: true to delete them (undoable)."
+        );
+        let edit = write(
+            &conn,
+            "edit_text",
+            json!({ "target": "note:1", "edits": [{ "old": "Key: [s3]\n", "new": "" }] }),
+        )
+        .unwrap_err();
+        assert!(edit.message.contains("[s3] (Key)"), "{}", edit.message);
+        assert_eq!(state(&conn), before);
+        let dropped = round_trip(
+            &conn,
+            "update",
+            json!({ "target": "note:1", "text": "Password: [s2]", "drop_secrets": true }),
         );
         assert!(
             dropped.contains("secrets: [s2] ·") || dropped.contains("secrets: [s2]\n"),
