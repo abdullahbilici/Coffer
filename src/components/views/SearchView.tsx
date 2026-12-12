@@ -15,11 +15,13 @@ import type { Session } from "../../hooks/useSession";
 import { api, type Item, type ItemSummary, type Tree } from "../../lib/api";
 import { cx } from "../../lib/cx";
 import { pastedHandle } from "../../lib/links";
+import { fillEmptySecret } from "../../lib/markup";
 import { buildTagTree, hasTag, type TagNode } from "../../lib/tags";
 import { toggled } from "../../lib/sets";
 import { locationLabel, pathLabel } from "../../lib/tree";
 import { itemIcon } from "../itemIcon";
 import { Button } from "../ui/Button";
+import { EmptySecretChip } from "./EmptySecretChip";
 import { ItemBody } from "./ItemBody";
 import { SecretChip } from "./SecretChip";
 import { TagList } from "./TagList";
@@ -93,9 +95,28 @@ export function SearchView({ query, tree, session, run, actions, onCopy }: Props
     tag: topmost(allTags(buildTagTree(tree.items)).filter((t) => matches(t.path))),
   };
 
-  // A handle or link pasted from an answer finds its note, with that secret ready.
+  // A handle or link pasted from an answer finds its note, with that secret ready. A stored
+  // secret's note (and whether it is still empty) comes from the vault.
   const pasted = pastedHandle(query);
-  const pastedItem = pasted && tree.items.find((i) => i.id === pasted.itemId);
+  const secretId = pasted && "secretId" in pasted ? pasted.secretId : null;
+  const [located, setLocated] = useState<{
+    secretId: number;
+    place: { itemId: number; empty: boolean; index: number } | null;
+  } | null>(null);
+  useEffect(() => {
+    if (secretId === null) return;
+    let live = true;
+    void run(async () => {
+      const place = await api.locateSecret(secretId);
+      if (live) setLocated({ secretId, place });
+    });
+    return () => {
+      live = false;
+    };
+  }, [secretId, run, tree]);
+  const place = secretId !== null && located?.secretId === secretId ? located.place : null;
+  const pastedItemId = pasted && "itemId" in pasted ? pasted.itemId : (place?.itemId ?? null);
+  const pastedItem = pastedItemId !== null && tree.items.find((i) => i.id === pastedItemId);
   const pastedKey = pastedItem ? `pasted:${pastedItem.id}` : "";
 
   const count =
@@ -135,7 +156,18 @@ export function SearchView({ query, tree, session, run, actions, onCopy }: Props
         ) : (
           <ul className={styles.list}>
             {pastedItem &&
-              (pasted.handle ? (
+              pasted &&
+              (place?.empty ? (
+                <EmptyRow
+                  key={`${pastedKey}:empty:${place.index}`}
+                  item={pastedItem}
+                  index={place.index}
+                  location={locationLabel(tree, pastedItem)}
+                  session={session}
+                  run={run}
+                  actions={actions}
+                />
+              ) : pasted.handle ? (
                 <HandleRow
                   key={`${pastedKey}:${pasted.handle}`}
                   item={pastedItem}
@@ -260,6 +292,54 @@ function HandleRow({ item, handle, location, session, run, actions, onCopy }: Ha
           onToggle={() => chips.onToggleSecret(0)}
           onCopy={() => chips.onCopySecret(0)}
         />
+        <div className={styles.previewFooter}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={ArrowRight}
+            onClick={() => actions.openItem(item)}
+          >
+            Go to note
+          </Button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+type EmptyRowProps = {
+  item: ItemSummary;
+  /** Its place among the note's empty secrets. */
+  index: number;
+  location: string;
+  session: Session;
+  run: Run;
+  actions: VaultActions;
+};
+
+/** The note a pasted empty secret is in, with its field open to fill. */
+function EmptyRow({ item, index, location, session, run, actions }: EmptyRowProps) {
+  const Icon = itemIcon(item);
+  const fill = async (value: string) => {
+    await run(async () => {
+      const text = item.hasSecrets
+        ? await session.withUnlock(() => api.revealItem(item.id))
+        : ((await api.getItem(item.id)).body ?? "");
+      const filled = fillEmptySecret(text, index, value);
+      if (filled !== null) await actions.saveNoteBody(item, filled);
+    });
+  };
+  return (
+    <li className={cx(styles.entry, styles.entryOpen)}>
+      <div className={styles.row}>
+        <Icon size={20} strokeWidth={1.75} className={styles.icon} />
+        <span className={styles.text}>
+          <span className={styles.title}>{item.title}</span>
+          <span className={styles.subtitle}>{location}</span>
+        </span>
+      </div>
+      <div className={styles.preview}>
+        <EmptySecretChip onFill={fill} open />
         <div className={styles.previewFooter}>
           <Button
             variant="ghost"

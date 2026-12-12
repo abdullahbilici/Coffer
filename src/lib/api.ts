@@ -321,6 +321,9 @@ export const api = {
   /** Looks for changes another process made; the window reloads if there were. */
   checkVault: () => invoke<boolean>("check_vault"),
   takeLink: () => invoke<string | null>("take_link"),
+  /** The note a stored secret (`[s41]`) is in, and its place there; `null` if not in a note. */
+  locateSecret: (id: number) =>
+    invoke<{ itemId: number; empty: boolean; index: number } | null>("locate_secret", { id }),
   listChanges: () => invoke<ChangeView[]>("list_changes"),
   /** Undoes a change (with `force`, over what changed since); returns the undo's own id. */
   undoChange: (id: number, force: boolean) => invoke<number>("undo_change", { id, force }),

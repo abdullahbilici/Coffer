@@ -43,15 +43,30 @@ export function linkTarget(url: string): LinkTarget | null {
 }
 
 /** A secret or note the owner pasted into search, e.g. from an answer that cited it. */
-export type PastedHandle = { itemId: number; handle: string | null };
+/**
+ * A secret or note the owner pasted into search, e.g. from an answer that cited it: a note
+ * (`itemId`) with the handle of one of its secrets, or a stored secret (`secretId`, `[s41]`)
+ * whose note is found by asking the vault.
+ */
+export type PastedHandle =
+  { itemId: number; handle: string | null } | { secretId: number; handle: string };
 
 /**
  * `n68.0`, `[n68.0]`, `{{s:n68.0:3f9a1c2e}}`, `coffer://secret/n68.0` or `coffer://note/68`
- * (`n12` and `n12.3` for secure notes): the note it names, with the handle of its secret if it
- * names one. `null` for anything else.
+ * (`n12` and `n12.3` for secure notes), and the same forms of a stored secret (`s41`,
+ * `[s41]`, `[s42: empty]`, `{{s:s41:…}}`, `coffer://secret/s41`): what it names, with the
+ * handle of its secret if it names one. `null` for anything else.
  */
 export function pastedHandle(query: string): PastedHandle | null {
   const text = query.trim();
+  const stored =
+    /^(?:coffer:\/\/secret\/s(\d+)|\[s(\d+)(?:: empty)?\]|\{\{s:s(\d+):[0-9a-f]+\}\}|s(\d+))$/.exec(
+      text,
+    );
+  if (stored) {
+    const id = Number(stored[1] ?? stored[2] ?? stored[3] ?? stored[4]);
+    return { secretId: id, handle: `s${id}` };
+  }
   const link = linkTarget(text);
   if (link) {
     if (link.kind !== "item") return null;

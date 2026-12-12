@@ -175,6 +175,21 @@ describe("pastedHandle", () => {
     expect(pastedHandle("coffer://note/68")).toEqual({ itemId: 68, handle: null });
   });
 
+  it("reads stored secrets' handles, empty ones too", () => {
+    for (const text of [
+      "s41",
+      " [s41] ",
+      "[s41: empty]",
+      "{{s:s41:3f9a1c2e}}",
+      "coffer://secret/s41",
+    ]) {
+      expect(pastedHandle(text)).toEqual({ secretId: 41, handle: "s41" });
+    }
+    for (const text of ["s41 key", "[s4.1]", "[s41: full]", "coffer://secret/s"]) {
+      expect(pastedHandle(text)).toBeNull();
+    }
+  });
+
   it("leaves ordinary searches alone", () => {
     for (const text of ["nginx", "n68.0 password", "p3.0", "coffer://project/3", "[x1]", "n"]) {
       expect(pastedHandle(text)).toBeNull();

@@ -117,6 +117,7 @@ pub fn run() {
             changes::empty_trash,
             changes::clear_changes,
             links_cmd::take_link,
+            links_cmd::locate_secret,
             links_cmd::reveal_handle,
             projects::get_project,
             projects::create_project,
