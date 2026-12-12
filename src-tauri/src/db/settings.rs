@@ -25,7 +25,6 @@ const ASSISTANT_KEEP_ALIVE: &str = "assistant_keep_alive_secs";
 const ASSISTANT_ENABLED: &str = "assistant_enabled";
 const MCP_ACCESS: &str = "mcp_access";
 const MCP_EDIT: &str = "mcp_edit";
-const CAPTURE_SHORTCUT: &str = "capture_shortcut";
 
 /// Stored for an optional duration that is switched off ("until screen locks", "never").
 const OFF: &str = "off";
@@ -38,8 +37,6 @@ pub const DEFAULT_ASSISTANT_URL: &str = "http://localhost:11434";
 pub const DEFAULT_ASSISTANT_MODEL: &str = "qwen3.8:27b";
 pub const KEEP_ALIVE_CHOICES: &[u64] = &[30 * 60, 60 * 60, 4 * 60 * 60];
 const DEFAULT_KEEP_ALIVE: u64 = 60 * 60;
-/// Option+Shift+Space: free in macOS and the common apps, unlike Option+Space (a no-break space).
-pub const DEFAULT_CAPTURE_SHORTCUT: &str = "Alt+Shift+Space";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,9 +54,6 @@ pub struct Settings {
     /// While MCP access is on, `coffer --mcp` may also create projects, folders and notes (into
     /// the Inbox; never editing anything). Off by default.
     pub mcp_edit: bool,
-    /// The global shortcut that opens quick capture, as the global-shortcut plugin parses it.
-    /// `None`: switched off.
-    pub capture_shortcut: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -76,8 +70,7 @@ pub struct BackupSettings {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantSettings {
-    /// The assistant and quick capture are on. Off by default: nothing then talks to a model
-    /// server, and the capture panel and its shortcut don't exist.
+    /// The assistant is on. Off by default: nothing then talks to a model server.
     pub enabled: bool,
     /// Base URL of an Ollama server.
     pub url: String,
@@ -182,7 +175,6 @@ pub fn load(conn: &Connection) -> AppResult<Settings> {
         },
         mcp_access: mcp_access(conn)?,
         mcp_edit: mcp_edit(conn)?,
-        capture_shortcut: capture_shortcut(conn)?,
     })
 }
 
@@ -260,18 +252,6 @@ pub fn set_mcp_edit(conn: &Connection, on: bool) -> AppResult<()> {
     set_flag(conn, MCP_EDIT, on)
 }
 
-pub fn capture_shortcut(conn: &Connection) -> AppResult<Option<String>> {
-    Ok(match get(conn, CAPTURE_SHORTCUT)? {
-        None => Some(DEFAULT_CAPTURE_SHORTCUT.to_string()),
-        Some(value) if value == OFF => None,
-        Some(value) => Some(value),
-    })
-}
-
-pub fn set_capture_shortcut(conn: &Connection, shortcut: Option<&str>) -> AppResult<()> {
-    set(conn, CAPTURE_SHORTCUT, shortcut.unwrap_or(OFF))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,22 +273,6 @@ mod tests {
         assert_eq!(settings.assistant.keep_alive_secs, Some(DEFAULT_KEEP_ALIVE));
         assert!(!settings.assistant.enabled);
         assert!(!settings.mcp_access && !settings.mcp_edit);
-        assert_eq!(
-            settings.capture_shortcut.as_deref(),
-            Some(DEFAULT_CAPTURE_SHORTCUT)
-        );
-    }
-
-    #[test]
-    fn capture_shortcut_can_be_changed_or_switched_off() {
-        let conn = open_in_memory();
-        set_capture_shortcut(&conn, Some("Control+Alt+KeyN")).unwrap();
-        assert_eq!(
-            capture_shortcut(&conn).unwrap().as_deref(),
-            Some("Control+Alt+KeyN")
-        );
-        set_capture_shortcut(&conn, None).unwrap();
-        assert_eq!(capture_shortcut(&conn).unwrap(), None);
     }
 
     #[test]

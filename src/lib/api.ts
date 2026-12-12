@@ -31,7 +31,7 @@ export type BackupSettings = {
 };
 
 export type AssistantSettings = {
-  /** The assistant and quick capture are on; off, nothing talks to a model server. */
+  /** The assistant is on; off, nothing talks to a model server. */
   enabled: boolean;
   /** Base URL of an Ollama server. */
   url: string;
@@ -58,8 +58,6 @@ export type Settings = {
   mcpAccess: boolean;
   /** While MCP access is on, it may also create, change, move and delete (undoably). */
   mcpEdit: boolean;
-  /** Opens quick capture from any app, e.g. `Alt+Shift+Space` (see `lib/shortcut.ts`). */
-  captureShortcut: string | null;
 };
 
 /** Mirrors `merge::Candidate`: a project in a backup. */
@@ -397,17 +395,6 @@ export const api = {
   /** Tool calls in the last `days` days, or everything kept when `null`. */
   mcpUsage: (days: number | null) => invoke<McpUsage>("mcp_usage", { days }),
   clearMcpUsage: () => invoke<void>("clear_mcp_usage"),
-  /** `null` switches quick capture's shortcut off. */
-  setCaptureShortcut: (shortcut: string | null) =>
-    invoke<void>("set_capture_shortcut", { shortcut }),
-
-  /** Quick capture's own window: hide it, take the keyboard back, fit it to its content. */
-  hideCapture: () => invoke<void>("hide_capture"),
-  focusCapture: () => invoke<void>("focus_capture"),
-  fitCapture: (height: number) => invoke<void>("fit_capture", { height }),
-  /** Brings the main window forward on a conversation. */
-  openInCoffer: (conversationId: number) => invoke<void>("open_in_coffer", { conversationId }),
-
   /** `apiKey`: `null` keeps the stored key, `""` removes it. */
   saveAssistantSettings: (
     url: string,

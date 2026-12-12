@@ -17,7 +17,7 @@ export function useVault(entered: boolean) {
     if (entered) void reload();
   }, [entered, reload]);
 
-  // A draft applied in quick capture changed the vault behind this window's back.
+  // Another process (`coffer --mcp`) changed the vault behind this window's back.
   useEffect(() => {
     if (!entered) return;
     const unlisten = listen(VAULT_CHANGED, () => void reload().catch(() => {}));

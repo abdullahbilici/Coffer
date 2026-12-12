@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::capture::MAIN_LABEL;
+use crate::MAIN_LABEL;
 
 const SCHEME: &str = "coffer://";
 /// Tells the main window a link is waiting. Mirrored by `App`.

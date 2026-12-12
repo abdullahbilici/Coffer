@@ -1,7 +1,6 @@
 mod assistant;
 mod auth;
 mod backup;
-mod capture;
 mod clipboard;
 mod commands;
 mod crypto;
@@ -27,12 +26,14 @@ use tauri::Manager;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use commands::{
-    assistant as assistant_cmd, backup as backup_cmd, capture as capture_cmd, changes, folders,
-    items, links as links_cmd, masked as masked_cmd, payments, pins, projects,
-    session as session_cmd, settings, todos, vault,
+    assistant as assistant_cmd, backup as backup_cmd, changes, folders, items, links as links_cmd,
+    masked as masked_cmd, payments, pins, projects, session as session_cmd, settings, todos, vault,
 };
 pub use mcp::serve as serve_mcp;
 use state::AppState;
+
+/// The app's only window, as `tauri.conf.json` labels it.
+pub(crate) const MAIN_LABEL: &str = "main";
 
 /// Dev builds keep their own vault file (see `dev::db_file`), so testing (and `npm run reseed`)
 /// never touches the real one. Both share the Keychain key.
@@ -50,25 +51,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(capture::plugin())
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join(db_file()))?;
-            let shortcut = db::settings::capture_shortcut(&conn)?;
-            let assistant = db::settings::assistant_enabled(&conn)?;
             app.manage(AppState::new(conn));
-            // Quick capture is the assistant's: with it off, no panel and no shortcut.
-            if assistant {
-                capture::create(app.handle())?;
-                // A shortcut another app took since it was set just doesn't open the panel
-                // until another one is picked in Settings.
-                let _ = capture::register(app.handle(), shortcut.as_deref());
-            }
             // A dev window must never pass for the real app.
             #[cfg(debug_assertions)]
-            if let Some(window) = app.get_webview_window(capture::MAIN_LABEL) {
+            if let Some(window) = app.get_webview_window(MAIN_LABEL) {
                 window.set_title("Coffer Dev")?;
             }
             lock_events::observe(app.handle());
@@ -103,11 +94,6 @@ pub fn run() {
             settings::clear_mcp_usage,
             settings::dev_badge,
             settings::mcp_command,
-            capture_cmd::set_capture_shortcut,
-            capture_cmd::hide_capture,
-            capture_cmd::focus_capture,
-            capture_cmd::fit_capture,
-            capture_cmd::open_in_coffer,
             assistant_cmd::save_assistant_settings,
             assistant_cmd::set_assistant_enabled,
             assistant_cmd::assistant_models,
@@ -170,18 +156,13 @@ pub fn run() {
             pins::set_pinned,
             pins::reorder_pins,
         ])
-        // The hidden capture panel would otherwise keep Coffer running once the main window
-        // closes; Coffer has no background mode.
         .on_window_event(|window, event| {
             // Back from another app (an MCP client, say): pick up what it wrote.
-            if window.label() == capture::MAIN_LABEL
-                && matches!(event, tauri::WindowEvent::Focused(true))
-            {
+            if window.label() == MAIN_LABEL && matches!(event, tauri::WindowEvent::Focused(true)) {
                 external::check(window.app_handle());
             }
-            if window.label() == capture::MAIN_LABEL
-                && matches!(event, tauri::WindowEvent::Destroyed)
-            {
+            // Coffer has no background mode.
+            if window.label() == MAIN_LABEL && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
             }
         })

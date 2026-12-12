@@ -38,9 +38,6 @@ import styles from "./App.module.css";
 /** Mirrors `links::OPEN_LINK`: a `coffer://` link is waiting (`api.takeLink`). */
 const OPEN_LINK = "open-link";
 
-/** Mirrors `capture::OPEN`: quick capture hands a conversation over to this window. */
-const CAPTURE_OPEN = "capture-open";
-
 /** Layout and routing; state and actions live in the hooks it composes. */
 export function App() {
   const session = useSession();
@@ -137,19 +134,6 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectAssistant, assistantOn]);
-
-  // Registered once; reads the latest handlers through a ref.
-  const openFromCapture = useRef<(id: number) => void>(() => {});
-  openFromCapture.current = (id) => {
-    setSettingsOpen(false);
-    selectAssistant();
-    void assistant.load();
-    void assistant.open(id);
-  };
-  useEffect(() => {
-    const unlisten = listen<number>(CAPTURE_OPEN, (e) => openFromCapture.current(e.payload));
-    return () => void unlisten.then((stop) => stop());
-  }, []);
 
   const imported = useCallback(async () => {
     await reload();

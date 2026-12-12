@@ -2,7 +2,6 @@
 
 pub mod assistant;
 pub mod backup;
-pub mod capture;
 pub mod changes;
 pub mod folders;
 pub mod items;

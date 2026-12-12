@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
-    capture::MAIN_LABEL, commands::sealing, db, error::AppResult, state::AppState, time::now_millis,
+    MAIN_LABEL, commands::sealing, db, error::AppResult, state::AppState, time::now_millis,
 };
 
 /// Tells every window to reload the tree. Mirrored by `useVault`.

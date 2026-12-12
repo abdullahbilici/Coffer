@@ -30,7 +30,6 @@ use crate::{
         reply::{self, Io, Prompts},
         split_thinking, system_prompt, title_from,
     },
-    capture,
     crypto::{self, VaultKey},
     db::{
         Change, SecureBody, conversations,
@@ -195,29 +194,12 @@ fn stored_api_key() -> AppResult<Option<Zeroizing<String>>> {
         .map_err(|_| AppError::Keychain("Corrupted assistant API key".to_string()))
 }
 
-/// Turns the assistant and quick capture on or off. Off unregisters the shortcut and hides the
-/// panel; on creates the panel if this run hasn't yet and registers the stored shortcut.
+/// Turns the assistant on or off.
 #[tauri::command]
-pub fn set_assistant_enabled(
-    app: AppHandle,
-    state: State<AppState>,
-    on: bool,
-) -> AppResult<Settings> {
+pub fn set_assistant_enabled(state: State<AppState>, on: bool) -> AppResult<Settings> {
     let conn = state.db();
     state.session().require_unlocked()?;
     settings::set_assistant_enabled(&conn, on)?;
-    if on {
-        if app.get_webview_window(capture::LABEL).is_none() {
-            capture::create(&app).map_err(|e| AppError::Invalid(e.to_string()))?;
-        }
-        // Like at launch: a shortcut another app took just doesn't open the panel.
-        let _ = capture::register(&app, settings::capture_shortcut(&conn)?.as_deref());
-    } else {
-        capture::register(&app, None)?;
-        if let Some(panel) = app.get_webview_window(capture::LABEL) {
-            let _ = panel.hide();
-        }
-    }
     settings::load(&conn)
 }
 
