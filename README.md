@@ -17,6 +17,8 @@
   <img src=".github/assets/hero.gif" width="860" alt="Claude finds the Acme staging server in Coffer, answers with a secret handle, and opens Coffer, where the value is revealed with Touch ID" />
 </p>
 
+https://github.com/user-attachments/assets/f93b49d8-27ac-4b6f-afa2-784971d320f5
+
 ---
 
 Every project comes with its own pile of credentials: a hosting login, a staging password, three API keys, the client's VPN code, a dashboard URL you can never find. Coffer gives each project one place for all of it, keeps the sensitive parts encrypted and masked, and lets Claude look things up and keep it tidy, without a single secret value ever reaching Claude.
