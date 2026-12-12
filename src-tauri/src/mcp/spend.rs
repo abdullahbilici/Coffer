@@ -1,4 +1,4 @@
-//! Payment schedules and totals for the assistant, so the model never does arithmetic.
+//! Payment schedules and totals for the `payments` tool, so Claude never does arithmetic.
 //! Mirrors `src/lib/schedule.ts` and `addMonths` in `src/lib/dates.ts`; dates are `YYYY-MM-DD`
 //! and compare as strings.
 
@@ -32,30 +32,6 @@ pub fn add_months(date: &str, months: i64) -> String {
     let index = year * 12 + month - 1 + months;
     let (y, m) = (index.div_euclid(12), index.rem_euclid(12) + 1);
     format!("{y:04}-{m:02}-{:02}", day.min(days_in_month(y, m)))
-}
-
-/// `days` after `date` (negative goes back).
-pub fn add_days(date: &str, days: i64) -> String {
-    let Some((year, month, day)) = parse(date) else {
-        return date.to_string();
-    };
-    // Howard Hinnant's days_from_civil and civil_from_days.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let z = era * 146_097 + doe + days;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// The amount due on `date`: the latest price that started on or before it.
@@ -112,21 +88,6 @@ pub fn is_active(payment: &Payment, today: &str) -> bool {
     payment.cycle != "once" && payment.cancel_date.as_deref().is_none_or(|c| c > today)
 }
 
-/// What everything due within [from, to) adds up to.
-pub fn total_due<'a>(
-    payments: impl IntoIterator<Item = &'a Payment>,
-    from: &str,
-    to: &str,
-) -> Totals {
-    let mut totals = Totals::new();
-    for payment in payments {
-        for date in due_dates(payment, from, to) {
-            *totals.entry(payment.currency.clone()).or_default() += price_on(payment, &date);
-        }
-    }
-    totals
-}
-
 /// The recurring cost per month at today's prices: monthly payments plus a twelfth of yearly
 /// ones, for payments still active. One-time payments don't recur and are left out.
 pub fn monthly_rate<'a>(payments: impl IntoIterator<Item = &'a Payment>, today: &str) -> Totals {
@@ -143,7 +104,7 @@ pub fn monthly_rate<'a>(payments: impl IntoIterator<Item = &'a Payment>, today: 
     totals
 }
 
-/// `12.50 EUR`; currencies are codes, the model formats them for the user.
+/// `12.50 EUR`; currencies are codes, Claude formats them for the user.
 pub fn money(amount: i64, currency: &str) -> String {
     let sign = if amount < 0 { "-" } else { "" };
     let amount = amount.abs();
@@ -163,16 +124,11 @@ pub fn totals_text(totals: &Totals) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::db::payments::Price;
 
-    pub fn payment(
-        cycle: &str,
-        start: &str,
-        cancel: Option<&str>,
-        prices: &[(&str, i64)],
-    ) -> Payment {
+    fn payment(cycle: &str, start: &str, cancel: Option<&str>, prices: &[(&str, i64)]) -> Payment {
         Payment {
             id: 1,
             project_id: None,
@@ -199,9 +155,6 @@ pub(crate) mod tests {
         assert_eq!(add_months("2024-01-31", 1), "2024-02-29");
         assert_eq!(add_months("2026-11-15", 3), "2027-02-15");
         assert_eq!(add_months("2026-03-31", -1), "2026-02-28");
-        assert_eq!(add_days("2026-12-31", 1), "2027-01-01");
-        assert_eq!(add_days("2024-03-01", -1), "2024-02-29");
-        assert_eq!(add_days("2026-10-23", 0), "2026-10-23");
     }
 
     #[test]
@@ -216,8 +169,6 @@ pub(crate) mod tests {
             due_dates(&p, "2026-01-01", "2027-01-01"),
             ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"]
         );
-        let totals = total_due([&p], "2026-01-01", "2027-01-01");
-        assert_eq!(totals_text(&totals), "50.00 EUR");
         assert_eq!(next_due(&p, "2026-03-01").as_deref(), Some("2026-03-31"));
         assert_eq!(next_due(&p, "2026-06-01"), None);
         assert!(!is_active(&p, "2026-05-01"));

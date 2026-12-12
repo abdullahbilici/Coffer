@@ -11,6 +11,7 @@
 mod fail;
 mod log;
 mod read;
+mod spend;
 mod target;
 mod text;
 mod view;
@@ -25,7 +26,6 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::{
-    assistant::tools,
     db::{self, settings},
     error::{AppError, AppResult},
     time::{local_today, now_millis},
@@ -52,6 +52,13 @@ const EDIT_OFF: &str = "Editing is off. Ask the owner to turn on Allow MCP to ed
 Settings, under Integrations; reading works meanwhile.";
 
 const INSTRUCTIONS: &str = include_str!("instructions.txt");
+
+/// A tool: its name, what it does and a JSON schema of its arguments.
+pub struct Spec {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub parameters: Value,
+}
 
 /// Runs the server until stdin closes. Returns the process exit code.
 pub fn serve() -> i32 {
@@ -246,7 +253,7 @@ impl Server {
             // connected); a call while editing is off gets `EDIT_OFF`.
             "tools/list" => {
                 self.vault()?;
-                let describe = |spec: tools::Spec, read_only: bool| {
+                let describe = |spec: Spec, read_only: bool| {
                     let idempotent = ["update", "edit_text", "move"].contains(&spec.name);
                     json!({
                         "name": spec.name,

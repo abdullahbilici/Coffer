@@ -1,5 +1,5 @@
 //! `coffer://` links: `note/12`, `project/3`, `folder/7` and `secret/s41` or `secret/n12.0` (a
-//! secret's handle, see `assistant::handles`) open the main window there. The latest link waits until the main
+//! secret's handle, see `handles`) open the main window there. The latest link waits until the main
 //! window takes it (`take`), so one that launched Coffer, or came while it was locked, isn't
 //! lost.
 

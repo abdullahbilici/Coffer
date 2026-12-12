@@ -1,6 +1,5 @@
 //! App settings as key/value rows. A missing row means the default, so new settings need no
-//! migration. Nothing here is secret: the backup key and the assistant's API key live in the
-//! Keychain.
+//! migration. Nothing here is secret: the backup key lives in the Keychain.
 
 use std::time::Duration;
 
@@ -17,14 +16,10 @@ const BACKUP_AUTO: &str = "backup_auto";
 const BACKUP_DIR: &str = "backup_dir";
 const BACKUP_LAST_AT: &str = "backup_last_at";
 const BACKUP_LAST_ERROR: &str = "backup_last_error";
-const ASSISTANT_URL: &str = "assistant_url";
-const ASSISTANT_MODEL: &str = "assistant_model";
-const ASSISTANT_CONTEXT: &str = "assistant_context";
-const ASSISTANT_KEY_SET: &str = "assistant_key_set";
-const ASSISTANT_KEEP_ALIVE: &str = "assistant_keep_alive_secs";
-const ASSISTANT_ENABLED: &str = "assistant_enabled";
 const MCP_ACCESS: &str = "mcp_access";
 const MCP_EDIT: &str = "mcp_edit";
+/// Left by migration 11 when the removed assistant had an API key in the Keychain.
+const LEGACY_API_KEY: &str = "assistant_key_set";
 
 /// Stored for an optional duration that is switched off ("until screen locks", "never").
 const OFF: &str = "off";
@@ -33,10 +28,6 @@ pub const UNLOCK_WINDOW_CHOICES: &[u64] = &[60, 5 * 60, 10 * 60, 30 * 60, 60 * 6
 const DEFAULT_UNLOCK_WINDOW: u64 = 10 * 60;
 pub const CLIPBOARD_CLEAR_CHOICES: &[u64] = &[30, 60];
 const DEFAULT_CLIPBOARD_CLEAR: u64 = 30;
-pub const DEFAULT_ASSISTANT_URL: &str = "http://localhost:11434";
-pub const DEFAULT_ASSISTANT_MODEL: &str = "qwen3.8:27b";
-pub const KEEP_ALIVE_CHOICES: &[u64] = &[30 * 60, 60 * 60, 4 * 60 * 60];
-const DEFAULT_KEEP_ALIVE: u64 = 60 * 60;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,7 +39,6 @@ pub struct Settings {
     /// Copied secrets carry the markers that keep them out of clipboard history. On by default.
     pub clipboard_concealed: bool,
     pub backup: BackupSettings,
-    pub assistant: AssistantSettings,
     /// `coffer --mcp` may answer an MCP client. Off by default.
     pub mcp_access: bool,
     /// While MCP access is on, `coffer --mcp` may also create projects, folders and notes (into
@@ -65,23 +55,6 @@ pub struct BackupSettings {
     pub dir: Option<String>,
     pub last_at: Option<i64>,
     pub last_error: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AssistantSettings {
-    /// The assistant is on. Off by default: nothing then talks to a model server.
-    pub enabled: bool,
-    /// Base URL of an Ollama server.
-    pub url: String,
-    pub model: String,
-    /// What the assistant should know: read into every conversation, never edited by it.
-    pub context: String,
-    /// An API key is stored in the Keychain; the key itself is never read for settings.
-    pub has_api_key: bool,
-    /// How long the server keeps the model loaded after a request. `None`: while Coffer is
-    /// open, unloaded when it quits.
-    pub keep_alive_secs: Option<u64>,
 }
 
 impl Settings {
@@ -164,15 +137,6 @@ pub fn load(conn: &Connection) -> AppResult<Settings> {
             last_at: get(conn, BACKUP_LAST_AT)?.and_then(|v| v.parse().ok()),
             last_error: get(conn, BACKUP_LAST_ERROR)?,
         },
-        assistant: AssistantSettings {
-            enabled: assistant_enabled(conn)?,
-            url: get(conn, ASSISTANT_URL)?.unwrap_or_else(|| DEFAULT_ASSISTANT_URL.to_string()),
-            model: get(conn, ASSISTANT_MODEL)?
-                .unwrap_or_else(|| DEFAULT_ASSISTANT_MODEL.to_string()),
-            context: get(conn, ASSISTANT_CONTEXT)?.unwrap_or_default(),
-            has_api_key: get_flag(conn, ASSISTANT_KEY_SET, false)?,
-            keep_alive_secs: get_secs(conn, ASSISTANT_KEEP_ALIVE, DEFAULT_KEEP_ALIVE)?,
-        },
         mcp_access: mcp_access(conn)?,
         mcp_edit: mcp_edit(conn)?,
     })
@@ -214,28 +178,6 @@ pub fn record_backup(conn: &Connection, result: Result<i64, &str>) -> AppResult<
     }
 }
 
-pub fn set_assistant(conn: &Connection, url: &str, model: &str, context: &str) -> AppResult<()> {
-    set(conn, ASSISTANT_URL, url)?;
-    set(conn, ASSISTANT_MODEL, model)?;
-    set(conn, ASSISTANT_CONTEXT, context)
-}
-
-pub fn assistant_enabled(conn: &Connection) -> AppResult<bool> {
-    get_flag(conn, ASSISTANT_ENABLED, false)
-}
-
-pub fn set_assistant_enabled(conn: &Connection, on: bool) -> AppResult<()> {
-    set_flag(conn, ASSISTANT_ENABLED, on)
-}
-
-pub fn set_assistant_keep_alive(conn: &Connection, secs: Option<u64>) -> AppResult<()> {
-    set_secs(conn, ASSISTANT_KEEP_ALIVE, secs, KEEP_ALIVE_CHOICES)
-}
-
-pub fn set_assistant_key_set(conn: &Connection, on: bool) -> AppResult<()> {
-    set_flag(conn, ASSISTANT_KEY_SET, on)
-}
-
 pub fn mcp_access(conn: &Connection) -> AppResult<bool> {
     get_flag(conn, MCP_ACCESS, false)
 }
@@ -250,6 +192,13 @@ pub fn mcp_edit(conn: &Connection) -> AppResult<bool> {
 
 pub fn set_mcp_edit(conn: &Connection, on: bool) -> AppResult<()> {
     set_flag(conn, MCP_EDIT, on)
+}
+
+/// Whether the removed assistant left an API key in the Keychain; true only once.
+pub fn take_legacy_api_key(conn: &Connection) -> AppResult<bool> {
+    let left = get_flag(conn, LEGACY_API_KEY, false)?;
+    remove(conn, LEGACY_API_KEY)?;
+    Ok(left)
 }
 
 #[cfg(test)]
@@ -267,11 +216,6 @@ mod tests {
         assert!(!settings.backup.configured);
         assert!(settings.backup.auto);
         assert_eq!(settings.backup.auto_dir(), None);
-        assert_eq!(settings.assistant.url, DEFAULT_ASSISTANT_URL);
-        assert_eq!(settings.assistant.model, DEFAULT_ASSISTANT_MODEL);
-        assert!(settings.assistant.context.is_empty() && !settings.assistant.has_api_key);
-        assert_eq!(settings.assistant.keep_alive_secs, Some(DEFAULT_KEEP_ALIVE));
-        assert!(!settings.assistant.enabled);
         assert!(!settings.mcp_access && !settings.mcp_edit);
     }
 
@@ -281,13 +225,10 @@ mod tests {
         set_unlock_window(&conn, None).unwrap();
         set_clipboard_clear(&conn, Some(60)).unwrap();
         assert!(set_unlock_window(&conn, Some(42)).is_err());
-        set_assistant_keep_alive(&conn, None).unwrap();
-        assert!(set_assistant_keep_alive(&conn, Some(42)).is_err());
 
         let settings = load(&conn).unwrap();
         assert_eq!(settings.unlock_window(), None);
         assert_eq!(settings.clipboard_clear_secs, Some(60));
-        assert_eq!(settings.assistant.keep_alive_secs, None);
     }
 
     #[test]

@@ -20,7 +20,6 @@ pub fn session_info(state: State<AppState>) -> SessionInfo {
     state.session().info()
 }
 
-/// Both windows follow the session: the one that asked gets it back, the other one hears it.
 #[tauri::command]
 pub async fn unlock(app: AppHandle, state: State<'_, AppState>) -> AppResult<SessionInfo> {
     let key = authenticated_key("unlock your Coffer").await?;
@@ -61,6 +60,7 @@ pub async fn authenticated_key(reason: &'static str) -> AppResult<VaultKey> {
 fn open_window(state: &AppState, key: VaultKey) -> AppResult<SessionInfo> {
     let (length, upgraded) = {
         let conn = state.db();
+        remove_legacy_api_key(&conn);
         let upgraded = match sealing::upgrade(&conn, &key, now_millis()) {
             Ok(count) => count > 0,
             Err(e) => {
@@ -88,4 +88,18 @@ pub(super) fn open_window_after_auth(
     let info = open_window(state, key)?;
     let _ = app.emit(SESSION_CHANGED, info);
     Ok(())
+}
+
+/// The Keychain item of the removed assistant's API key, if one was stored. Tried once: a
+/// failure leaves an unused item behind, never a blocked unlock.
+fn remove_legacy_api_key(conn: &rusqlite::Connection) {
+    #[cfg(debug_assertions)]
+    const ACCOUNT: &str = "assistant-api-key-dev";
+    #[cfg(not(debug_assertions))]
+    const ACCOUNT: &str = "assistant-api-key";
+    if settings::take_legacy_api_key(conn).unwrap_or(false)
+        && let Err(e) = crypto::delete_secret(ACCOUNT, "assistant API key")
+    {
+        eprintln!("Removing the old API key failed: {e}");
+    }
 }

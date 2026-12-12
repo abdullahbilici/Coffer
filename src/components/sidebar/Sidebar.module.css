@@ -73,7 +73,7 @@
   color: var(--color-text-tertiary);
 }
 
-/* Todos, Payments and Assistant: fixed places above the panes, styled like tree rows. */
+/* Fixed places above the panes (Changes, Todos, Payments…), styled like tree rows. */
 .places {
   display: flex;
   flex-direction: column;

@@ -91,17 +91,6 @@
 }
 
 /* Text fields in a row's control slot, as wide as the selects around them. */
-.wideField {
-  width: 220px;
-}
-
-/* Free text in the system font rather than the markup editor's monospace. */
-.prose {
-  font-family: var(--font-sans);
-  font-size: var(--text-md);
-  line-height: 1.55;
-}
-
 /* A command to paste into a terminal: one copy target, wrapped rather than cut. */
 .command {
   padding: var(--space-2) var(--space-3);

@@ -1,5 +1,4 @@
 pub mod changes;
-pub mod conversations;
 pub mod folders;
 pub mod items;
 pub mod payments;
@@ -140,7 +139,7 @@ const MIGRATIONS: &[Migration] = &[
 "#,
     ),
     // Assistant conversations. Titles and messages may hold anything the user typed, so both
-    // are sealed with the vault key; a message is a JSON turn (see `assistant::Turn`).
+    // are sealed with the vault key. Dropped again by migration 11.
     Migration::Sql(
         r#"
     CREATE TABLE conversations (
@@ -222,6 +221,20 @@ const MIGRATIONS: &[Migration] = &[
     // What `coffer --mcp` wrote, each touched row before and after (`changes`), for the
     // Changes place, the Trash and undo. The Inbox becomes part of it.
     Migration::Code(add_change_log),
+    // The in-app assistant and quick capture are gone: their conversations and settings go
+    // too. A stored API key leaves its flag behind for the next unlock, which removes the
+    // Keychain item (`settings::take_legacy_api_key`); `db` never touches the Keychain.
+    Migration::Sql(
+        r#"
+    DROP TABLE conversation_messages;
+    DROP TABLE conversations;
+    DELETE FROM settings WHERE key IN (
+        'assistant_enabled', 'assistant_url', 'assistant_model', 'assistant_context',
+        'assistant_keep_alive_secs', 'capture_shortcut'
+    );
+    DELETE FROM settings WHERE key = 'assistant_key_set' AND value <> '1';
+"#,
+    ),
 ];
 
 fn add_change_log(conn: &Connection) -> AppResult<()> {
@@ -403,8 +416,8 @@ pub struct SecureBody {
 }
 
 /// A change that commits or rolls back as a whole, nestable: a savepoint opens a transaction
-/// when none is open, and otherwise joins the outer one (an assistant draft applies many
-/// changes in one transaction). Rolls back when dropped without `commit`.
+/// when none is open, and otherwise joins the outer one (an MCP write or an import applies
+/// many changes in one transaction). Rolls back when dropped without `commit`.
 pub struct Change<'a> {
     conn: &'a Connection,
     done: bool,
@@ -588,25 +601,82 @@ mod tests {
         )
         .unwrap();
 
-        migrate(&conn).unwrap();
+        migrate_to(&conn, 7).unwrap();
 
-        assert_eq!(todos::list(&conn).unwrap().len(), 1);
-        assert_eq!(settings::load(&conn).unwrap().unlock_window_secs, Some(60));
-        let sealed = SecureBody {
-            nonce: vec![1],
-            ciphertext: vec![2],
-        };
-        let id = conversations::insert(&conn, &sealed, 5).unwrap();
-        conversations::insert_message(&conn, id, &sealed, 6).unwrap();
-        assert_eq!(conversations::messages(&conn, id).unwrap().len(), 1);
-        assert_eq!(conversations::list(&conn).unwrap()[0].updated_at, 6);
-        conversations::delete(&conn, id).unwrap();
+        let todos: i64 = conn
+            .query_row("SELECT COUNT(*) FROM todos", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(todos, 1);
+        conn.execute_batch(
+            "INSERT INTO conversations (id, title_nonce, title_ciphertext, created_at, updated_at)
+             VALUES (1, x'01', x'02', 5, 5);
+             INSERT INTO conversation_messages (conversation_id, nonce, ciphertext, created_at)
+             VALUES (1, x'01', x'02', 6);
+             DELETE FROM conversations WHERE id = 1;",
+        )
+        .unwrap();
         let orphans: i64 = conn
             .query_row("SELECT COUNT(*) FROM conversation_messages", [], |r| {
                 r.get(0)
             })
             .unwrap();
         assert_eq!(orphans, 0);
+    }
+
+    #[test]
+    fn migration_11_drops_assistant_data() {
+        let legacy = |api_key: &str| {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            migrate_to(&conn, 10).unwrap();
+            conn.execute_batch(&format!(
+                "INSERT INTO projects (id, name, created_at, updated_at) VALUES (1, 'Acme', 0, 0);
+                 INSERT INTO conversations (id, title_nonce, title_ciphertext, created_at,
+                 updated_at) VALUES (1, x'01', x'02', 5, 5);
+                 INSERT INTO conversation_messages (conversation_id, nonce, ciphertext,
+                 created_at) VALUES (1, x'01', x'02', 6);
+                 INSERT INTO settings (key, value) VALUES
+                     ('unlock_window_secs', '60'), ('mcp_access', '1'),
+                     ('assistant_enabled', '1'), ('assistant_url', 'http://localhost:11434'),
+                     ('assistant_model', 'qwen'), ('assistant_context', 'I work at Acme'),
+                     ('assistant_keep_alive_secs', 'off'), ('capture_shortcut', 'Alt+Shift+Space'),
+                     ('assistant_key_set', '{api_key}');"
+            ))
+            .unwrap();
+            migrate(&conn).unwrap();
+            conn
+        };
+
+        let conn = legacy("1");
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'conversation%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0);
+        let keys: Vec<String> = conn
+            .prepare("SELECT key FROM settings ORDER BY key")
+            .unwrap()
+            .query_map([], |r| r.get("key"))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            keys,
+            ["assistant_key_set", "mcp_access", "unlock_window_secs"]
+        );
+        let loaded = settings::load(&conn).unwrap();
+        assert_eq!(loaded.unlock_window_secs, Some(60));
+        assert!(loaded.mcp_access);
+        assert_eq!(projects::list(&conn).unwrap().len(), 1);
+        // The flag goes once the next unlock has removed the Keychain item.
+        assert!(settings::take_legacy_api_key(&conn).unwrap());
+        assert!(!settings::take_legacy_api_key(&conn).unwrap());
+
+        // No key was stored: nothing is left for the unlock.
+        assert!(!settings::take_legacy_api_key(&legacy("0")).unwrap());
     }
 
     #[test]

@@ -20,7 +20,6 @@ function placeExists(tree: Tree | null, { selection }: Place): boolean {
       return tree.items.some((i) => hasTag(i, selection.path));
     case "todos":
     case "payments":
-    case "assistant":
     case "changes":
     case "trash":
     case "empty":

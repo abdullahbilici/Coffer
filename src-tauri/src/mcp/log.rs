@@ -4,13 +4,13 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::{
+    Spec,
     fail::ToolResult,
     read::{flag, text},
     target::{Target, resolve},
     view::Vault,
 };
 use crate::{
-    assistant::tools::Spec,
     db::changes::{self, Kind},
     time::local_time,
 };

@@ -21,7 +21,7 @@ import {
   type TextRef,
   type Tree,
 } from "../../lib/api";
-import { withSecretChips } from "../../lib/assistant";
+import { withSecretChips } from "../../lib/handles";
 import { cx } from "../../lib/cx";
 import { Button } from "../ui/Button";
 import { Breadcrumb, type Crumb } from "./Breadcrumb";

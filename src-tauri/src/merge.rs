@@ -1,7 +1,7 @@
 //! Merging projects from a backup into the vault: only ever adding. A project whose name
 //! matches one in the vault (case aside) merges into it, folders matched by path; any other is
 //! created. Notes are always added, a clashing title numbered ("Stripe 2"), never overwritten.
-//! Todos and payments of a merged project come along; pins, settings and conversations don't.
+//! Todos and payments of a merged project come along; pins and settings don't.
 //!
 //! The backup's rows arrive re-sealed with the vault key (`backup::open_rows`). A preview runs
 //! the same merge in a change that is rolled back, so it lists exactly what Apply would create.

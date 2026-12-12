@@ -8,7 +8,6 @@ export type Selection =
   | { kind: "tag"; path: string }
   | { kind: "todos" }
   | { kind: "payments" }
-  | { kind: "assistant" }
   | { kind: "changes" }
   | { kind: "trash" }
   | { kind: "empty" }

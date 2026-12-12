@@ -12,7 +12,6 @@ use super::{
     view::Vault,
 };
 use crate::{
-    assistant::draft::names_secret,
     commands::changes::diff,
     db::{
         changes::{Kind, Recorder},
@@ -199,6 +198,44 @@ for its handles.",
     })
 }
 
+/// Labels that always mean a secret, in English and Turkish.
+fn names_secret(label: &str) -> bool {
+    const PARTS: [&str; 12] = [
+        "password",
+        "passwd",
+        "şifre",
+        "sifre",
+        "parola",
+        "secret",
+        "token",
+        "private",
+        "api key",
+        "apikey",
+        "recovery",
+        "yedek kod",
+    ];
+    const WORDS: [&str; 8] = [
+        "pin", "otp", "2fa", "code", "codes", "kod", "kodu", "kodları",
+    ];
+    let label = normalize(label);
+    PARTS.iter().any(|p| label.contains(p)) || label.split(' ').any(|w| WORDS.contains(&w))
+}
+
+/// Lowercase words only, so "API key", "api-key:" and "**Api Key**" compare equal.
+fn normalize(label: &str) -> String {
+    label
+        .chars()
+        .map(|c| match c {
+            'ı' | 'İ' => 'i',
+            c if c.is_alphanumeric() => c.to_lowercase().next().unwrap_or(c),
+            _ => ' ',
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Whether a field's value looks like a credential rather than words: one token of six or
 /// more characters with a digit or a symbol in it (`hunter2`, `sk_live_…`, not `monthly`).
 fn looks_secret(value: &str) -> bool {
@@ -366,4 +403,34 @@ fn touch_updated(conn: &Connection, owner: Owner, now: i64) -> ToolResult<()> {
         rusqlite::params![owner.id(), now],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_that_name_a_secret() {
+        for label in [
+            "Password",
+            "DB şifresi",
+            "API key",
+            "**Api-Key**",
+            "Auth token",
+            "PIN",
+            "2FA yedek kodları",
+        ] {
+            assert!(names_secret(label), "{label}");
+        }
+        for label in [
+            "User",
+            "Host",
+            "Access key ID",
+            "Publishable key",
+            "URL",
+            "Postcode",
+        ] {
+            assert!(!names_secret(label), "{label}");
+        }
+    }
 }

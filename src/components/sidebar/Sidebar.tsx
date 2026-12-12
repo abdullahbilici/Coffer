@@ -6,7 +6,6 @@ import {
   LockKeyholeOpen,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   Wallet,
   X,
@@ -47,8 +46,6 @@ type Props = {
   session: Session;
   onLock: () => void;
   onSettings: () => void;
-  /** The assistant is switched on, so it has a place here. */
-  assistant: boolean;
   /** The newest MCP change the Changes place has shown; newer ones are counted. */
   changesSeen: number;
   actions: VaultActions;
@@ -145,14 +142,6 @@ export function Sidebar(props: Props) {
           selected={selection?.kind === "payments"}
           onClick={actions.selectPayments}
         />
-        {props.assistant && (
-          <PlaceRow
-            icon={Sparkles}
-            label="Assistant"
-            selected={selection?.kind === "assistant"}
-            onClick={actions.selectAssistant}
-          />
-        )}
       </nav>
 
       <SplitPanes

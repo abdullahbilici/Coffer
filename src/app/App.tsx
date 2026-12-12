@@ -19,9 +19,7 @@ import { PaymentsView } from "../components/views/PaymentsView";
 import { SearchView } from "../components/views/SearchView";
 import { TodoEditor } from "../components/views/TodoEditor";
 import { TodosView } from "../components/views/TodosView";
-import { AssistantView } from "../components/views/AssistantView";
 import { useAppearance } from "../hooks/useAppearance";
-import { useAssistant } from "../hooks/useAssistant";
 import { useExpansion } from "../hooks/useExpansion";
 import { useNavigation } from "../hooks/useNavigation";
 import { useSession } from "../hooks/useSession";
@@ -51,8 +49,6 @@ export function App() {
   const [changesSeen, setChangesSeen] = useStoredState("changes-seen", 0);
   /** Known before entering; an empty vault offers a restore on the launch screen. */
   const [vaultEmpty, setVaultEmpty] = useState(false);
-  /** Settings → Assistant; off hides the assistant everywhere. */
-  const [assistantOn, setAssistantOn] = useState(false);
 
   const { show: showToast } = toast;
   const showError = useCallback((error: unknown) => showToast(errorMessage(error)), [showToast]);
@@ -75,9 +71,6 @@ export function App() {
     },
     [showToast],
   );
-
-  const assistant = useAssistant(session, run, reload);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
 
   const { actions, saveItem, deleting } = useVaultActions({
     tree,
@@ -104,12 +97,6 @@ export function App() {
     });
   }, [run, unlock]);
 
-  const { entered } = session;
-  useEffect(() => {
-    if (!entered) return;
-    void run(async () => setAssistantOn((await api.getSettings()).assistant.enabled));
-  }, [entered, run]);
-
   const { select } = nav;
   const restored = useCallback(async () => {
     await reload();
@@ -117,23 +104,17 @@ export function App() {
     showToast("Vault restored", "success");
   }, [reload, select, showToast]);
 
-  // Cmd+, opens Settings; Cmd+J opens the assistant with its field focused.
-  const { selectAssistant } = actions;
+  // Cmd+, opens Settings.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.metaKey) return;
-      if (event.code === "Comma" || event.key === ",") {
+      if (event.metaKey && (event.code === "Comma" || event.key === ",")) {
         event.preventDefault();
         setSettingsOpen(true);
-      } else if (assistantOn && (event.code === "KeyJ" || event.key.toLowerCase() === "j")) {
-        event.preventDefault();
-        selectAssistant();
-        requestAnimationFrame(() => composerRef.current?.focus());
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectAssistant, assistantOn]);
+  }, []);
 
   const imported = useCallback(async () => {
     await reload();
@@ -182,6 +163,7 @@ export function App() {
       }
     }
   };
+  const { entered } = session;
   const treeReady = tree !== null;
   useEffect(() => {
     if (!entered || !treeReady) return;
@@ -296,19 +278,6 @@ export function App() {
         return <ChangesView {...shared} trash />;
       case "empty":
         return <EmptySecretsView tree={tree} session={session} run={run} actions={actions} />;
-      case "assistant":
-        if (!assistantOn) return <EmptyView />;
-        return (
-          <AssistantView
-            assistant={assistant}
-            tree={tree}
-            session={session}
-            run={run}
-            onCopy={copy}
-            actions={actions}
-            composerRef={composerRef}
-          />
-        );
       case "paymentEditor":
         return (
           <PaymentEditor
@@ -342,7 +311,6 @@ export function App() {
         session={session}
         onLock={() => run(session.lock)}
         onSettings={() => setSettingsOpen(true)}
-        assistant={assistantOn}
         changesSeen={changesSeen}
         actions={actions}
       />
@@ -368,7 +336,6 @@ export function App() {
           onRestored={restored}
           onImported={imported}
           onMerged={merged}
-          onAssistantChange={setAssistantOn}
           onClose={closeSettings}
         />
       )}

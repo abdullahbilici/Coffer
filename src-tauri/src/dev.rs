@@ -31,7 +31,7 @@ pub fn db_file() -> String {
     })
 }
 
-/// Stands in for the Keychain in insecure runs (the backup key, the assistant's API key), so a rebuilt dev binary never
+/// Stands in for the Keychain in insecure runs (the backup key), so a rebuilt dev binary never
 /// waits on a Keychain access prompt. Lost when the app quits.
 static SECRETS: Mutex<BTreeMap<String, Zeroizing<Vec<u8>>>> = Mutex::new(BTreeMap::new());
 

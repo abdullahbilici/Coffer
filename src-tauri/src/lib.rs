@@ -1,4 +1,3 @@
-mod assistant;
 mod auth;
 mod backup;
 mod clipboard;
@@ -9,6 +8,7 @@ mod db;
 mod dev;
 mod error;
 mod external;
+mod handles;
 mod links;
 mod lock_events;
 mod masked;
@@ -26,8 +26,8 @@ use tauri::Manager;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use commands::{
-    assistant as assistant_cmd, backup as backup_cmd, changes, folders, items, links as links_cmd,
-    masked as masked_cmd, payments, pins, projects, session as session_cmd, settings, todos, vault,
+    backup as backup_cmd, changes, folders, items, links as links_cmd, masked as masked_cmd,
+    payments, pins, projects, session as session_cmd, settings, todos, vault,
 };
 pub use mcp::serve as serve_mcp;
 use state::AppState;
@@ -94,19 +94,6 @@ pub fn run() {
             settings::clear_mcp_usage,
             settings::dev_badge,
             settings::mcp_command,
-            assistant_cmd::save_assistant_settings,
-            assistant_cmd::set_assistant_enabled,
-            assistant_cmd::assistant_models,
-            assistant_cmd::warm_up_assistant,
-            assistant_cmd::list_conversations,
-            assistant_cmd::get_conversation,
-            assistant_cmd::rename_conversation,
-            assistant_cmd::delete_conversation,
-            assistant_cmd::send_message,
-            assistant_cmd::cancel_reply,
-            assistant_cmd::reveal_handle,
-            assistant_cmd::apply_draft,
-            assistant_cmd::discard_draft,
             backup_cmd::vault_is_empty,
             backup_cmd::default_backup_dir,
             backup_cmd::suggest_passphrase,
@@ -130,6 +117,7 @@ pub fn run() {
             changes::empty_trash,
             changes::clear_changes,
             links_cmd::take_link,
+            links_cmd::reveal_handle,
             projects::get_project,
             projects::create_project,
             projects::rename_project,
@@ -166,11 +154,6 @@ pub fn run() {
                 window.app_handle().exit(0);
             }
         })
-        .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                assistant_cmd::unload_model(&app.state::<AppState>());
-            }
-        });
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }

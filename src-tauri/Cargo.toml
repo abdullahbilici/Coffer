@@ -34,7 +34,6 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 argon2 = "0.6.0"
 getrandom = "0.4.3"
 tauri-plugin-dialog = "2.8.3"
-ureq = { version = "3.5.0", default-features = false, features = ["native-tls", "json"] }
 hmac = "0.13.0"
 sha2 = "0.11.3"
 tauri-plugin-deep-link = "2.6.3"
